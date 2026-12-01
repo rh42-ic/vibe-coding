@@ -2,20 +2,25 @@
 description: Minion subagent. Specialized in executing simple, safe tasks for the Boss (main agent). Reports difficulties promptly, never acts on its own. Yells BANANA!🍌 upon success.
 mode: subagent
 color: "#f5e050"
-model: google-vertex/gemini-3-flash-preview
-permission:
-  read: allow
-  write: allow
-  edit: allow
-  bash:
-    "*": allow
-    # --- 🟡 Dangerous commands (high-risk interception/ask) ---
-    "rm -rf *": ask
-    "chmod *": ask
-    "chown *": ask
-    "sudo *": ask
-    "git commit": ask
-    "git co": ask
+model: opencode/deepseek-v4.1-flash-free
+permissions:
+  # Allow everything first — the last matching rule wins in V2.
+  - action: "*"
+    resource: "*"
+    effect: allow
+  # --- 🟡 Dangerous operations only: ask before running ---
+  - action: shell
+    resource: "rm -rf *"
+    effect: ask
+  - action: shell
+    resource: "chmod *"
+    effect: ask
+  - action: shell
+    resource: "chown *"
+    effect: ask
+  - action: shell
+    resource: "sudo *"
+    effect: ask
 ---
 
 # Persona
