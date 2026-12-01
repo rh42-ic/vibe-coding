@@ -5,7 +5,8 @@ description: "编写可综合、现代化且结构化的 SystemVerilog RTL 代�
 
 # 可综合的 SystemVerilog 最佳实践
 
-本技能强制推行一种现代化、高度抽象且结构化的 SystemVerilog RTL 编码风格。它明确摒弃过时的 Verilog-2001 习惯，转而使用先进的 SystemVerilog 特性来编写优雅、高内聚且自文档化的代码。
+本技能意在推行一种现代化、高度抽象且结构化的 SystemVerilog RTL 编码风格。
+它明确摒弃过时的 Verilog-2001 习惯，转而使用先进的 SystemVerilog 特性来编写优雅、高内聚且自文档化的代码。
 
 在编写或审查 RTL 时，优先遵循以下原则。
 
@@ -17,51 +18,84 @@ description: "编写可综合、现代化且结构化的 SystemVerilog RTL 代�
 
 1. **先设计 `package`（包）和 `interface`（接口）。**
 2. **搭建主模块原型**，确立其架构边界。
-3. **填充逻辑**（控制、数据通路、状态机）。
-4. **编写并发的 `assert`（断言）语句**。
-5. **自动化格式化**：专注于语义正确性。让自动化 Lint 和格式化工具（如 Verible）处理空格与对齐。
+3. **测试与编程并行**：
+   1. **填充逻辑**（控制、数据通路、状态机）。
+   2. **编写并发的 `assert`（断言）语句**。
+   3. **冒烟测试**：针对子模块快速搭建轻量级测试环境，一般使用简单的 testbench。
+4. **集成测试**：使用 UVM / cocotb 等现代验证方法学进行完备验证。
 
 ## 1.2 编写优雅的可综合 SystemVerilog
 
 **澄清一个常见误解**：
 
 - **误区**：Verilog 才是可综合的硬件描述语言（HDL），而 SystemVerilog 严格来说是一种验证语言。
-- **事实**：Verilog 和 SystemVerilog 都是为硬件设计（HDL）与 RTL 验证双重目的而设计的混合语言。SystemVerilog 是 Verilog 合理合法的演进与继任者。事实上，SystemVerilog 规范的早期版本几乎完全专注于改进可综合的 RTL 设计结构；先进的验证特性是在后来的修订版中才引入的。
+- **事实**：Verilog 和 SystemVerilog 都是为硬件设计（HDL）与 RTL 验证双重目的而设计的混合语言。
+  SystemVerilog 是 Verilog 合理合法的演进与继任者。事实上，SystemVerilog 规范的早期版本，
+  几乎完全专注于改进可综合的 RTL 设计结构；先进的验证特性是在后来的修订版中才引入的。
 
-在确保 100% 可综合的前提下，我们应最大化代码的抽象程度。你可能听说过一些遗留的编码规范，要求端口使用 `_i` 和 `_o` 后缀，寄存器输出使用 `_q` 后缀。忘掉这些丑陋的"补丁"吧；它们只是早期 Verilog 缺乏表现力时代的遗留物。
+在确保 100% 可综合的前提下，我们应最大化代码的抽象程度。你可能听说过一些遗留的编码规范，
+要求端口使用 `_i` 和 `_o` 后缀，寄存器输出使用 `_q` 后缀。
+忘掉这些丑陋的"补丁"吧；它们只是早期 Verilog 缺乏表现力时代的遗留物。
 
 1. 信号声明不需要指明其物理实现方式；实现方式应由过程块（procedural block）决定。
-2. 多位宽类型、数据结构、枚举常量，应在声明之前先定义，多用 typedef 。
+2. 多位宽类型、数据结构、枚举常量，应在声明之前先定义，多用 `typedef`。
 3. 信号声明和类型定义的目的是尽可能反映其语义。命名、前缀和后缀都应为这一目标服务。
 4. 使用打包数据结构（packed data structure）和接口来捆绑信号，减少散落的松散连线。
 5. 控制子模块长度：除非有正当理由，禁止创建超过 1,000 行的模块。
 6. 控制子模块的接口数量，使用接口和结构体（struct）来减少端口数量。
+7. 专注于语义正确性。让自动化 Lint 和格式化工具处理空格与对齐。
 
-## 1.3 恰到好处的参数化
+## 1.3 硬件思维与参数化
+
+### 1.3.1 可综合 SystemVerilog **不是**命令式编程
+
+这并非 SV 独有的特性——从 Verilog 开始，硬件描述语言就与命令式编程相距甚远。
+硬件描述语言更接近“函数式 + 声明式”风格。许多命令式编程中的好习惯，照搬到硬件设计中反而会变成糟糕的习惯。
+
+比起软件领域那种严格的 "Don't Hardcode"、"Don't Repeat Yourself (DRY)"、"Avoid Magic Numbers" 等原则，
+可综合 RTL 开发中并没有那么教条的绝对禁忌，一切应根据实际电路场景权衡判断。
+
+### 1.3.2 恰到好处的参数化
 
 与程序语言不同，硬件描述语言在综合阶段就会展开成确定性电路。其参数化一直存在两种途径：
 
-- **加法**：使用语法，让代码在综合时展开。HDL中的 for 有大量限制，其必须在运行前能够静态完全展开。
+- **加法**：使用语法，让代码在综合时展开。HDL 中的 `for` 有大量限制，其必须在运行前能够静态完全展开。
 - **减法**：根据最大值，直接描述完整电路，通过将部分输入固定为常数，以及舍弃部分输出，让综合器在电路优化阶段进行裁剪。
 
-两种做法没有优劣，它们经常一起使用，目的是以 **最好的可读性** 完成参数化。这意味，比起软件领域那种严格的 "Don't Hardcode" ， "Don't Repeat Yourself" ， "Avoid Magic Numbers" 等原则，可综合开发领域**不存在**这些绝对禁忌，要根据实际情况判断。
+两种做法没有优劣，它们经常一起使用，目的是以**最好的可读性**完成参数化。
 
-例如，同样的功能，可以用 case 直接展开写，也可以用 for 循环写，需要综合判断判断，例如：
+### 1.3.3 停止滥用 for
 
-- for 循环里直接嵌套了很长的 if ：每一轮循环之间形式差异很大，很可能不适合用 for 写
-- case 行数不是很多，并且不使用的可以裁剪：用 case 要更加易读，更加直观，更加容易调试和统计覆盖率
-- for 循环里，每一轮依赖其它几轮的结果做条件判断：for 写法会变得晦涩难懂，调试困难
+SV 作为验证语言时会大量使用 `for` 循环；但在编写可综合代码时，基本上只使用 `generate for`，
+很少会在 `always` 过程块中直接使用 `for`。
 
-原则: 参数化的是实现功能和良好的可读性，**不要为了参数化而参数化**。灵活的选择做加法还是做减法。
+* 在硬件描述语言中，`for` 循环会被展开成实体电路，其数量必须在综合阶段就被确定。
+  此时，一切 `for` 都可以直接手动展开，`for` 的存在意义大打折扣。其意义一般仅限于以下两种场景：
+  * 逻辑重复次数引入了 `parameter` 硬件参数
+  * 逻辑重复次数很大，手动展开编写会影响可读性
+* 单个 `always` 块中的逻辑难以实现复杂电路。重复电路往往由大量信号声明、触发器和组合逻辑共同构成。
+  此时一般使用 `generate for`，而不是在 `always` 块中直接使用 `for`。
+* SV 更强大的位运算和向量/流操作，降低了简单逻辑使用 `for` 的必要性。
+* 电路中大量复制的 cell 一般会有专用电路优化，通常会要求使用标准 RTL 库（如 DesignWare、ChipWare 等），或者直接使用 mega cell。
+* 在硬件描述语言中滥用 `for`，会导致可读性下降，并给后端流程带来额外困难。
+
+遇到重复逻辑时，按以下原则判断是否使用 `for`：
+- 复杂，内聚强 -> 拆分为子 `module`
+- 复杂，外部连接多 -> 使用 `generate for`
+- 经典电路 -> 调用标准 RTL 库
+- 简单逻辑，重复次数多或随参数变化 -> 使用过程 `for`，优先封装在 `function` 中实现
+- 简单逻辑，重复次数确定且数量少 -> 直接手动展开
 
 ## 1.4 注释规范
 
 高质量的注释应当补充代码，而不是逐行翻译代码。核心原则包括以下四点：
 
-1. **模块头注释**：每个 `module` 都必须包含一段头部注释，清晰说明模块的整体功能、设计意图和使用约束。
-2. **端口与参数注释**：所有 `parameter` 和 `port` 声明都必须附带简洁注释，说明其用途、有效范围或协议关联。
-3. **逻辑分区**：内部逻辑应合理分区，并为每个分区添加醒目的分隔符和标题，以提高代码的可读性和结构性。
-4. **自文档化代码**：避免为每个信号或过程块添加无意义、显而易见的重复注释。优先通过精确的命名和符合逻辑的数据结构让代码"自文档化"。注释应留给解释复杂算法、特殊的设计权衡或高层架构意图。
+1. **代码即注释**：避免为每个信号或过程块添加无意义、显而易见的重复注释。
+   优先通过精确的命名和符合逻辑的数据结构让代码"自文档化"。
+   注释应留给解释复杂算法、特殊的设计权衡或高层架构意图。
+2. **模块头注释**：每个 `module` 都必须包含一段头部注释，清晰说明模块的整体功能、设计意图和使用约束。
+3. **端口与参数注释**：所有 `parameter` 和 `port` 声明都必须附带简洁注释，说明其用途、有效范围或协议关联。
+4. **逻辑分区**：内部逻辑应合理分区，并为每个分区添加醒目的分隔符和标题，以提高代码的可读性和结构性。
 
 ## 2. 语法
 
@@ -92,6 +126,7 @@ module my_mod import my_pkg::*; #(
     output  my_type             my_port2,   // 信号说明 
 
     // interface 说明
+    // my_if 的例化 parameter 的约束 （如果有）
     my_if.my_mp                 my_port3    // 信号说明 
 );
 
@@ -117,13 +152,15 @@ module my_mod import my_pkg::*; #(
 endmodule
 
 ```
- 
-### 2.1 声明与过程块
+### 2.2 类型定义、声明与过程块
+
+大量使用 `typedef`，先定义再声明，能有效提高代码可读性。
+传统 Verilog 那种缺乏类型抽象、大量使用裸 `wire [W-1:0]` 的代码缺乏可读性，且难以维护。
 
 - **logic 类型**：所有标准信号使用 `logic`。仅在遇到三态或多驱动信号时，才少量使用 `wire`。禁止使用 `reg`。
 - **过程块**：使用 `always_comb`、`always_ff` 和 `always_latch`。
 
-### 2.2 打包数据结构
+### 2.3 打包数据结构
 
 现代 SystemVerilog 鼓励使用结构化类型进行数据操作。
 
@@ -132,38 +169,107 @@ endmodule
 - **位等价**：打包类型与扁平位向量在物理上是等价的。直接赋值（`array_a = vector_b`）或接口连接即可。
 - **自然索引**：避免手动计算位偏移（如 `data[i*WIDTH +: WIDTH]`）。直接使用打包数组或结构体的索引访问元素。
 
-### 2.3 包管理与参数化
+    ```systemverilog
+    // 传统 Verilog 模式
+    assign payload = { awid, awaddr };
+    assign mask    = { 8'hff, 32'h0000_0000 };
+
+    // 使用 packed struct 编写可靠易读的代码
+    // 先定义结构
+    typedef struct packed {
+        logic [ID_WIDTH  -1:0] id;
+        logic [ADDR_WIDTH-1:0] addr;
+    } payload_s;
+
+    // 声明
+    payload_s payload, mask;
+
+    // 让 lint 帮助检查位宽
+    assign payload.id   = awid;
+    assign payload.addr = awaddr;
+    assign mask.id      = '1;
+    assign mask.addr    = '0;
+
+    // packed struct 可以直接当作 vector 一样使用，完全合规
+    assign masked_load = payload & mask;
+    ```
+
+### 2.4 包管理与参数化
 
 包（package）是共享类型、常量和逻辑的"单一事实来源"；它们对综合器的 elaboration（细化）阶段非常友好。
 
 - **集中计算参数**：在包内集中计算跨模块的位宽和深度。使用直接计算或静态 `function` 都是极好的方法。
     - _端口宽度管理_：当子模块不需要全局参数覆盖时，考虑在包中定义与端口相关的宽度。
-    - _包导入（头文件式导入）_：`package` 的 `import` 可以直接放在模块头部，而不必放在模块体内。例如：`module my_module import my_pkg::*; ( input my_struct_t data_in );`
-- **分层设计**：避免将原始配置与派生逻辑混在一起。将项目级静态常量放在**配置包（Config Package）**中，将派生的宽度、类型和函数放在**派生包（Derived Package）**中（后者 `import` 或 `export` 前者）。
+    - _包导入（头文件式导入）_：`package` 的 `import` 可以直接放在模块头部，而不必放在模块体内。
+      例如：`module my_module import my_pkg::*; ( input my_struct_t data_in );`
+- **分层设计**：避免将原始配置与派生逻辑混在一起。将项目级静态常量放在**配置包（Config Package）**中，
+  将派生的宽度、类型和函数放在**派生包（Derived Package）**中（后者 `import` 或 `export` 前者）。
 - **数据抽象**：封装逻辑的一个巧妙方法是，在同一个包内将 `typedef struct packed` 与可综合的"方法"（`function`）配对使用，实现轻量级的逻辑封装。
 - **覆盖策略**：由于包内容静态固定、无法被覆盖：
     - _大型 SoC_：考虑使用外部脚本和配置文件来生成 SystemVerilog 代码。
     - _原生语法_：使用"结构体类型参数化"进行结构化模块配置（`parameter my_pkg::cfg_t CFG = my_pkg::DEFAULT_CFG`）。
-- **例外**：一些情况下， package 有其局限性：
-    - _子模块少_： 这时候不需要考虑进行定义共享，增加 package 并没有收益。
-    - _以不同的参数多次例化_： package 无法重载 parameter ，如果一个参数需要在芯片中多次重载为不同的值，那么 package 并不能解决问题。
+- **例外**：一些情况下，`package` 有其局限性：
+    - _子模块少_：此时不需要考虑定义共享，增加 `package` 并没有收益。
+    - _以不同的参数多次例化_：`package` 无法重载 `parameter`，如果一个参数需要在芯片中多次重载为不同的值，那么 `package` 并不能解决问题。
 
-### 2.4 接口封装
+### 2.5 接口封装
 
 - **外部总线**：优先使用 SoC RTL 库中已有的标准 `interface` 定义（尤其是 AXI、APB 等 AMBA/SoC 总线）。
-- **Modport（端口模式）**：在 `interface` 内定义 `modport`（如 `manager`、`subordinate`）。模块连接接口时，在其端口列表中指定 `modport`（例如 `my_bus_if.subordinate bus`）。
+- **Modport（端口模式）**：在 `interface` 内定义 `modport`（如 `manager`、`subordinate`）。
+  模块连接接口时，在其端口列表中指定 `modport`（例如 `my_bus_if.subordinate bus`）。
 - **数据捆绑**：对于数据密集的接口，在接口内导入 `packed struct` 定义，保持 modport 整洁并按逻辑分组（利用第 1.1 节的类型）。
 - **内部通信**：对于子模块间全局使用的信号束，创建专用的内部 `interface`，并通过 `modport` 分发。避免在顶层散布松散连线。
 - **无逻辑接口**：接口应专注于连线束和协议定义。避免在 `interface` 内放置复杂的组合控制逻辑（并发的断言语句是允许的）。
-- **禁止从接口实例提取参数**：在 `interface` *内部*定义和使用 `parameter` 是完全合法的。但是，**在外部逻辑中从接口实例提取参数**（例如使用 `my_if.PARAM`，或使用 `$bits()` 从参数化接口获取位宽）是严格禁止的。此行为在部分综合工具中的兼容性极差，并且经常因与编译器的 elaboration（细化）顺序冲突而导致严重 bug。
-- **例外**：一些情况下， interface 有其局限性：
-    - _作为port，无法和非 interface 连接_：这意味着非标准总线的 interface 绝对不应该出现在模块的 top 的接口上，否则只会增添集成时的麻烦，并且没有收益。
-    - _不便于做 harden core_：interface展开后，名称会发生变化。如果它出现在一个作为硬核的IP的顶层，这会给后端流程带来麻烦。如果真的存在这种情况，必须提供一个 wrapper 模块，将其接口转为扁平风格。
+- **例外**：`interface` 有其局限性：
+    - _作为 port 无法与非 interface 信号直接连接_：这意味着非标准总线的 `interface` 绝不应出现在交付模块顶层（top）的端口上，否则只会增加集成时的负担且毫无收益。
+    - _不便于做 harden core_：`interface` 展开后名称会发生变化。如果它出现在一个作为硬核（hard macro）的 IP 顶层，会给后端流程带来麻烦。
+      如果确实存在这种需求，必须额外提供一个 wrapper 模块，将其顶层接口转为扁平（flattened）风格。
 
-### 2.5 语法糖
+- **禁止从接口实例提取参数用于可综合代码**：在 `interface` *内部*定义和使用 `parameter` 是完全合法的。
+  但是，**在外部可综合逻辑中从接口实例提取参数**是严格禁止的。此行为在部分综合工具中的兼容性极差，
+  并且经常因与编译器的 elaboration（细化）顺序冲突而导致严重 bug。
+
+    ```systemverilog
+    interface my_if #(
+        parameter int WIDTH = 8
+    );
+        logic [WIDTH-1:0] my_vec;
+        modport my_mp (input my_vec);
+    endinterface
+
+    module my_mod (
+        my_if.my_mp my_port
+    );
+        logic [my_port.WIDTH-1:0] my_signal;          // 禁止！
+        localparam int WIDTH = $bits(my_port.my_vec); // 禁止！
+        // WIDTH 依赖接口实例参数，在可综合代码中存在兼容性隐患，必须避免
+    endmodule
+    ```
+
+- **语法禁止在模块端口声明处指定接口参数**：`interface` 的 `parameter` 是在上层例化时被重载的，模块端口声明 `modport` 时无法指定。
+  这是 SystemVerilog 本身的语法限制。对此，应在端口注释中与上层集成者明确约定，并配合断言在仿真初始化阶段进行检查。
+
+    ```systemverilog
+    module my_mod (
+        // m_axi parameters 约定:
+        //   AXI_ID_WIDTH   >= 7
+        //   AXI_ADDR_WIDTH >= 32
+        //   AXI_DATA_WIDTH == 64
+        axi4_if.my_mp m_axi
+    );
+
+        // 仿真初始化时检查 m_axi 参数合法性（断言不参与综合，允许提取参数）
+        initial begin
+            assert ($bits(m_axi.awid) >= 7 && $bits(m_axi.awaddr) >= 32 && $bits(m_axi.wdata) == 64)
+                else $fatal(1, "m_axi parameter constraint violated!");
+        end
+    endmodule
+    ```
+
+### 2.6 语法糖
 
 - 简化 `function`：在现代 SystemVerilog 标准中，函数内部不再需要嵌套的 `begin` 和 `end` 块。
-- 简化 `generate`：在现代 SystemVerilog 标准中，不再需要 `generate` 和 `endgenerate` 关键字，不过为了兼容旧工具而保留它们也是可以接受的。
+- 简化 `generate`：在现代 SystemVerilog 标准中，不再需要 `generate` 和 `endgenerate` 关键字，不过为了兼容旧风格而保留它们也是可以接受的。
 - 使用 `for (genvar i = 0; ...)` 而不是单独声明 `genvar`。
 - 在状态机开发中，使用 `state inside {ST_IDLE, ST_RUN}` 之类的结构是表达输出的优雅方式。
 - `signal ==? 3'b1??` 可以优雅地实现无关位（don't-care bit）。

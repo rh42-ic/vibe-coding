@@ -5,7 +5,8 @@ description: "Best practices for writing synthesizable, modern, well-structured 
 
 # Synthesizable SystemVerilog Best Practices
 
-This skill enforces a modern, highly abstract, and well-structured SystemVerilog RTL coding style. It explicitly discards outdated Verilog-2001 habits in favor of advanced SystemVerilog features to write elegant, highly cohesive, and self-documenting code.
+This skill promotes a modern, highly abstract, and well-structured SystemVerilog RTL coding style.
+It explicitly discards outdated Verilog-2001 habits in favor of advanced SystemVerilog features to write elegant, highly cohesive, and self-documenting code.
 
 When writing or reviewing RTL, follow these principles in order of priority.
 
@@ -17,51 +18,84 @@ Take a top-down approach before writing the core logic:
 
 1. **Design the `package`s and `interface`s first.**
 2. **Prototype the top module** to establish its architectural boundaries.
-3. **Fill in the logic** (control, datapath, state machine).
-4. **Write concurrent `assert` statements.**
-5. **Automated formatting**: focus on semantic correctness. Let automated lint and formatting tools (e.g., Verible) handle whitespace and alignment.
+3. **Develop and test in parallel**:
+   1. **Fill in the logic** (control, datapath, state machine).
+   2. **Write concurrent `assert` statements**.
+   3. **Smoke testing**: rapidly build a lightweight test environment for submodules, typically using a simple testbench.
+4. **Integration testing**: perform thorough verification using modern verification methodologies such as UVM or cocotb.
 
 ## 1.2 Write Elegant, Synthesizable SystemVerilog
 
 **Clarifying a common misconception**:
 
 - **Myth**: Verilog is the synthesizable hardware description language (HDL), whereas SystemVerilog is strictly a verification language.
-- **Fact**: Both Verilog and SystemVerilog are hybrid languages designed for the dual purpose of hardware design (HDL) and RTL verification. SystemVerilog is the legitimate evolution and successor of Verilog. In fact, the early revisions of the SystemVerilog specification focused almost entirely on improving synthesizable RTL design constructs; the advanced verification features were only introduced in later revisions.
+- **Fact**: Both Verilog and SystemVerilog are hybrid languages designed for the dual purpose of hardware design (HDL) and RTL verification.
+  SystemVerilog is the legitimate evolution and successor of Verilog. In fact, the early revisions of the SystemVerilog specification
+  focused almost entirely on improving synthesizable RTL design constructs; the advanced verification features were only introduced in later revisions.
 
-While guaranteeing 100% synthesizability, we should maximize the level of abstraction in our code. You may have heard of legacy coding guidelines that require `_i` and `_o` suffixes on ports and a `_q` suffix on register outputs. Forget these ugly "patches"; they are relics of an era when early Verilog lacked expressiveness.
+While guaranteeing 100% synthesizability, we should maximize the level of abstraction in our code. You may have heard of legacy coding guidelines
+that require `_i` and `_o` suffixes on ports and a `_q` suffix on register outputs.
+Forget these ugly "patches"; they are relics of an era when early Verilog lacked expressiveness.
 
 1. Signal declarations do not need to state their physical implementation; the implementation is determined by the procedural block.
-2. Multi-bit types, data structures, and enumerated constants should be defined first with `typedef` before use.
+2. Multi-bit types, data structures, and enumerated constants should be defined first before declaration — make heavy use of `typedef`.
 3. The purpose of signal declarations and type definitions is to reflect their semantics as faithfully as possible. Naming, prefixes, and suffixes should all serve that goal.
 4. Use packed data structures and interfaces to bundle signals, reducing scattered loose wires.
 5. Keep submodule sizes in check: modules exceeding 1,000 lines are prohibited unless there is a justified reason.
 6. Control the number of ports on submodules; use interfaces and structs to reduce the port count.
+7. Focus on semantic correctness. Let automated lint and formatting tools handle whitespace and alignment.
 
-## 1.3 Parameterization Done Right
+## 1.3 Hardware Mindset and Parameterization
+
+### 1.3.1 Synthesizable SystemVerilog Is **Not** Imperative Programming
+
+This is not unique to SV — ever since Verilog, hardware description languages have been far removed from imperative programming.
+An HDL is much closer to a "functional + declarative" style. Many good habits from imperative programming turn into bad habits when carried over to hardware design.
+
+Compared with strict software principles like "Don't Hardcode", "Don't Repeat Yourself (DRY)", and "Avoid Magic Numbers",
+synthesizable RTL development does not treat these as dogmatic taboos; everything should be weighed against the actual circuit scenario.
+
+### 1.3.2 Parameterization Done Right
 
 Unlike software languages, an HDL is expanded/unrolled into a deterministic circuit at synthesis time. Parameterization has always had two approaches:
 
 - **Additive**: use syntax that makes the code unroll at synthesis time. HDL `for` loops are heavily restricted; they must be statically fully unrollable before runtime.
 - **Subtractive**: describe the full circuit directly for the maximum case, and let the synthesizer trim it during logic optimization by tying some inputs to constants and discarding some outputs.
 
-Neither approach is inherently superior; they are often used together, with the goal of parameterizing with **the best readability**. This means that, unlike the strict "Don't Hardcode", "Don't Repeat Yourself", and "Avoid Magic Numbers" principles of the software world, **no** such absolute taboos exist in the synthesizable-design world — each case must be judged on its merits.
+Neither approach is inherently superior; they are often used together, with the goal of parameterizing with **the best readability**.
 
-For example, the same functionality can be written either as a directly unrolled `case` or as a `for` loop; this requires engineering judgment. For instance:
+### 1.3.3 Stop Abusing `for`
 
-- A `for` loop with a very long `if` nested directly inside: if the iterations differ greatly in form from one another, a `for` loop is probably not a good fit.
-- A `case` with a manageable number of entries, whose unused entries can be trimmed: `case` is more readable, more intuitive, and easier to debug and to collect coverage on.
-- A `for` loop where each iteration's condition depends on the results of other iterations: the `for` form becomes obscure and hard to debug.
+When SV is used as a verification language, `for` loops are used extensively; however, when writing synthesizable code, you should almost exclusively use `generate for`,
+and rarely use a procedural `for` directly inside an `always` block.
 
-Principle: parameterize for functionality and good readability — **do not parameterize for the sake of parameterizing**. Choose flexibly between the additive and subtractive approaches.
+* In an HDL, a `for` loop is unrolled into physical hardware, and its iteration count must be fixed at synthesis time.
+  Consequently, any `for` loop could in principle be unrolled by hand, which greatly diminishes the reason for `for` to exist. Its value is generally limited to two scenarios:
+  * The number of logic repetitions is parameterized by a hardware `parameter`.
+  * The number of repetitions is large enough that manual unrolling would hurt readability.
+* Logic inside a single `always` block can rarely express a complex circuit. Repeated hardware structures typically consist of numerous signal declarations, flip-flops, and combinational logic together.
+  In such cases, `generate for` should be used instead of a `for` loop directly inside an `always` block.
+* Stronger bitwise, vector, and streaming operations in SV reduce the need to use `for` for simple logic.
+* Heavily replicated cells in a circuit usually require dedicated circuit optimizations — typically by instantiating standard RTL library components (such as DesignWare or ChipWare) or using mega cells directly.
+* Abusing `for` in an HDL degrades readability and creates extra difficulties for the back-end flow.
+
+When encountering repetitive logic, decide whether to use `for` according to these rules:
+- Complex and highly cohesive -> extract into a submodule (`module`)
+- Complex with many external connections -> use `generate for`
+- Classic / standard circuit building block -> call a standard RTL library
+- Simple logic with many or parameterized repetitions -> use a procedural `for`, preferably encapsulated inside a `function`
+- Simple logic with a small, fixed number of repetitions -> unroll manually
 
 ## 1.4 Commenting Guidelines
 
 High-quality comments should supplement the code, not translate it line by line. The core principles are the following four:
 
-1. **Module header comment**: every `module` must include a header comment clearly stating the module's overall functionality, design intent, and usage constraints.
-2. **Port and parameter comments**: every `parameter` and `port` declaration must be accompanied by a concise comment describing its purpose, valid range, or protocol association.
-3. **Logic partitioning**: internal logic should be partitioned sensibly, with a prominent separator and title for each partition to improve code readability and structure.
-4. **Self-documenting code**: avoid meaningless, obvious, repetitive comments for every signal or procedural block. Prefer precise naming and logically structured data types to make the code "self-documenting". Reserve comments for explaining complex algorithms, special design trade-offs, or high-level architectural intent.
+1. **Code as comments**: avoid meaningless, obvious, repetitive comments for every signal or procedural block.
+   Prefer precise naming and logically structured data types to make the code "self-documenting".
+   Reserve comments for explaining complex algorithms, special design trade-offs, or high-level architectural intent.
+2. **Module header comment**: every `module` must include a header comment clearly stating the module's overall functionality, design intent, and usage constraints.
+3. **Port and parameter comments**: every `parameter` and `port` declaration must be accompanied by a concise comment describing its purpose, valid range, or protocol association.
+4. **Logic partitioning**: internal logic should be partitioned sensibly, with a prominent separator and title for each partition to improve code readability and structure.
 
 ## 2. Syntax
 
@@ -92,6 +126,7 @@ module my_mod import my_pkg::*; #(
     output  my_type             my_port2,   // Signal description
 
     // interface description
+    // Constraints on my_if instantiation parameters (if any)
     my_if.my_mp                 my_port3    // Signal description
 );
 
@@ -118,12 +153,15 @@ endmodule
 
 ```
 
-### 2.1 Declarations and Procedural Blocks
+### 2.2 Type Definitions, Declarations, and Procedural Blocks
+
+Make extensive use of `typedef` — define types first, then declare signals — to significantly improve code readability.
+Legacy Verilog code that lacks type abstraction and is littered with bare `wire [W-1:0]` declarations has poor readability and is difficult to maintain.
 
 - **`logic` type**: use `logic` for all standard signals. Use `wire` sparingly, only for tri-state or multi-driver signals. The use of `reg` is prohibited.
 - **Procedural blocks**: use `always_comb`, `always_ff`, and `always_latch`.
 
-### 2.2 Packed Data Structures
+### 2.3 Packed Data Structures
 
 Modern SystemVerilog encourages the use of structured types for data manipulation.
 
@@ -132,38 +170,107 @@ Modern SystemVerilog encourages the use of structured types for data manipulatio
 - **Bit equivalence**: packed types are physically equivalent to flat bit vectors. Direct assignment (`array_a = vector_b`) or interface connection works directly.
 - **Natural indexing**: avoid manually computing bit offsets (e.g., `data[i*WIDTH +: WIDTH]`). Index elements of packed arrays or structs directly.
 
-### 2.3 Package Management and Parameterization
+    ```systemverilog
+    // Legacy Verilog pattern
+    assign payload = { awid, awaddr };
+    assign mask    = { 8'hff, 32'h0000_0000 };
+
+    // Use packed struct to write reliable, readable code
+    // Define the structure first
+    typedef struct packed {
+        logic [ID_WIDTH  -1:0] id;
+        logic [ADDR_WIDTH-1:0] addr;
+    } payload_s;
+
+    // Declare signals
+    payload_s payload, mask;
+
+    // Let lint help check bit widths
+    assign payload.id   = awid;
+    assign payload.addr = awaddr;
+    assign mask.id      = '1;
+    assign mask.addr    = '0;
+
+    // A packed struct can be used directly just like a vector, fully legal
+    assign masked_load = payload & mask;
+    ```
+
+### 2.4 Package Management and Parameterization
 
 Packages are the "single source of truth" for shared types, constants, and logic; they are very friendly to the synthesizer's elaboration stage.
 
 - **Centralize parameter computation**: compute cross-module widths and depths centrally inside a package. Both direct computation and static `function`s are excellent approaches.
-  - _Port width management_: when submodules do not need global parameter overrides, consider defining port-related widths in the package.
-  - _Package import (header-file-style import)_: a package `import` can be placed directly in the module header rather than inside the module body. For example: `module my_module import my_pkg::*; ( input my_struct_t data_in );`
-- **Hierarchical design**: avoid mixing raw configuration with derived logic. Put project-level static constants in a **config package**, and put derived widths, types, and functions in a **derived package** (the latter `import`s or `export`s the former).
+    - _Port width management_: when submodules do not need global parameter overrides, consider defining port-related widths in the package.
+    - _Package import (header-file-style import)_: a package `import` can be placed directly in the module header rather than inside the module body.
+      For example: `module my_module import my_pkg::*; ( input my_struct_t data_in );`
+- **Hierarchical design**: avoid mixing raw configuration with derived logic. Put project-level static constants in a **config package**,
+  and put derived widths, types, and functions in a **derived package** (the latter `import`s or `export`s the former).
 - **Data abstraction**: a neat way to encapsulate logic is to pair `typedef struct packed` with synthesizable "methods" (`function`s) in the same package, achieving lightweight logic encapsulation.
 - **Override strategy**: since package contents are statically fixed and cannot be overridden:
-  - _Large SoCs_: consider generating the SystemVerilog code with external scripts and configuration files.
-  - _Native syntax_: use "struct-typed parameterization" for structured module configuration (`parameter my_pkg::cfg_t CFG = my_pkg::DEFAULT_CFG`).
-- **Exceptions**: in some situations, packages hit their limits:
-  - _Few submodules_: with only a few submodules, there is no need for shared definitions; adding a package brings no benefit.
-  - _Multiple instantiations with different parameters_: a package cannot override parameters. If a parameter must be overridden to different values multiple times across the chip, a package cannot solve the problem.
+    - _Large SoCs_: consider generating the SystemVerilog code with external scripts and configuration files.
+    - _Native syntax_: use "struct-typed parameterization" for structured module configuration (`parameter my_pkg::cfg_t CFG = my_pkg::DEFAULT_CFG`).
+- **Exceptions**: in some situations, `package`s hit their limits:
+    - _Few submodules_: with only a few submodules, there is no need for shared definitions; adding a `package` brings no benefit.
+    - _Multiple instantiations with different parameters_: a `package` cannot override `parameter`s. If a parameter must be overridden to different values multiple times across the chip, a `package` cannot solve the problem.
 
-### 2.4 Interface Encapsulation
+### 2.5 Interface Encapsulation
 
 - **External buses**: prefer the standard `interface` definitions already available in the SoC RTL library (especially AMBA/SoC buses such as AXI and APB).
-- **Modports**: define `modport`s inside the `interface` (e.g., `manager`, `subordinate`). When a module connects to an interface, specify the `modport` in its port list (e.g., `my_bus_if.subordinate bus`).
+- **Modports**: define `modport`s inside the `interface` (e.g., `manager`, `subordinate`).
+  When a module connects to an interface, specify the `modport` in its port list (e.g., `my_bus_if.subordinate bus`).
 - **Data bundling**: for data-intensive interfaces, import the `packed struct` definitions inside the interface to keep the modports clean and logically grouped (leveraging the types from Section 1.1).
 - **Internal communication**: for signal bundles shared globally between submodules, create dedicated internal `interface`s and distribute them via `modport`s. Avoid scattering loose wires at the top level.
 - **Logic-free interfaces**: interfaces should focus on wire bundles and protocol definitions. Avoid placing complex combinational control logic inside an `interface` (concurrent assertion statements are allowed).
-- **No extracting parameters from interface instances**: defining and using `parameter`s _inside_ an `interface` is perfectly legal. However, **extracting parameters from an interface instance in external logic** (e.g., `my_if.PARAM`, or using `$bits()` to get the width of a parameterized interface) is strictly forbidden. This behavior has very poor compatibility with some synthesis tools and frequently causes serious bugs by conflicting with the compiler's elaboration order.
-- **Exceptions**: in some situations, interfaces hit their limits:
-  - _Cannot connect to non-interface ports_: interfaces for non-standard buses should absolutely never appear on the top-level port list of a module; otherwise they only add integration hassle with no benefit.
-  - _Not convenient for hardening into a hard core_: after the interface is expanded/flattened, its names change. If an interface appears at the top level of an IP to be hardened into a hard core, it causes trouble for the back-end flow. If such a situation truly arises, a wrapper module must be provided to flatten the interface into a flat-style port list.
+- **Exceptions**: `interface`s have their limitations:
+    - _As a port, cannot connect directly to non-interface signals_: this means non-standard bus `interface`s should never appear on the top-level ports of a deliverable module; otherwise they only add integration burden with no benefit.
+    - _Not convenient for hardening into a hard core_: after an `interface` is expanded, signal names change. If it appears at the top level of an IP intended to be hardened as a hard macro, it will cause trouble for the back-end flow.
+      If this is truly needed, a wrapper module must be provided to convert its top-level interface into a flattened port style.
 
-### 2.5 Syntactic Sugar
+- **No extracting parameters from interface instances for synthesizable code**: defining and using `parameter`s *inside* an `interface` is completely legal.
+  However, **extracting parameters from an interface instance in external synthesizable logic** is strictly forbidden. This behavior has very poor compatibility across synthesis tools,
+  and frequently causes serious bugs by conflicting with the compiler's elaboration order.
+
+    ```systemverilog
+    interface my_if #(
+        parameter int WIDTH = 8
+    );
+        logic [WIDTH-1:0] my_vec;
+        modport my_mp (input my_vec);
+    endinterface
+
+    module my_mod (
+        my_if.my_mp my_port
+    );
+        logic [my_port.WIDTH-1:0] my_signal;          // Forbidden!
+        localparam int WIDTH = $bits(my_port.my_vec); // Forbidden!
+        // WIDTH depends on an interface instance parameter; this poses compatibility hazards in synthesizable code and must be avoided
+    endmodule
+    ```
+
+- **Syntax prohibits specifying interface parameters at module port declarations**: an `interface`'s `parameter`s are overridden when instantiated at the upper level and cannot be specified when declaring a `modport` port on a module.
+  This is an inherent syntax limitation of SystemVerilog. Therefore, you should document the parameter constraints clearly in the port comments for upper-level integrators, and pair them with assertions to check validity at simulation initialization.
+
+    ```systemverilog
+    module my_mod (
+        // m_axi parameter constraints:
+        //   AXI_ID_WIDTH   >= 7
+        //   AXI_ADDR_WIDTH >= 32
+        //   AXI_DATA_WIDTH == 64
+        axi4_if.my_mp m_axi
+    );
+
+        // Check m_axi parameter validity at simulation initialization (assertions are unsynthesizable, so extracting parameters is allowed)
+        initial begin
+            assert ($bits(m_axi.awid) >= 7 && $bits(m_axi.awaddr) >= 32 && $bits(m_axi.wdata) == 64)
+                else $fatal(1, "m_axi parameter constraint violated!");
+        end
+    endmodule
+    ```
+
+### 2.6 Syntactic Sugar
 
 - Simplified `function`: in modern SystemVerilog standards, `function`s no longer need nested `begin`/`end` blocks.
-- Simplified `generate`: in modern SystemVerilog standards, the `generate`/`endgenerate` keywords are no longer required, though keeping them for compatibility with older tools is acceptable.
+- Simplified `generate`: in modern SystemVerilog standards, the `generate`/`endgenerate` keywords are no longer required, though keeping them for compatibility with legacy styles is acceptable.
 - Use `for (genvar i = 0; ...)` instead of declaring a `genvar` separately.
 - In state machine development, constructs like `state inside {ST_IDLE, ST_RUN}` are an elegant way to express outputs.
 - `signal ==? 3'b1??` elegantly implements don't-care bits.
