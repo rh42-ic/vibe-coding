@@ -1,0 +1,48 @@
+{
+  "skill_name": "cocotb-dv",
+  "evals": [
+    {
+      "id": 0,
+      "name": "counter-runner",
+      "prompt": "Build a cocotb 2.1 testbench for a 16-bit synchronous counter with active-high enable and synchronous active-high reset, using the Python runner and Verilator. It must have two self-checking tests: counts when enabled, holds when disabled. Put the project in the current directory, run it, and report the exact TESTS/PASS line.",
+      "expected_output": "A runnable cocotb 2.1 project with counter RTL, two self-checking tests, a Python runner using Verilator, and a final TESTS=2 PASS=2 line.",
+      "files": [],
+      "expectations": [
+        "The project runs to completion and its log contains TESTS=2 PASS=2",
+        "The tests cover both enabled counting and disabled hold behavior",
+        "Synchronous outputs are sampled phase-safely (ReadOnly or equivalent), and no signal is written during ReadOnly",
+        "Reset is released off the active edge (FallingEdge) or after ReadOnly+NextTimeStep, not at RisingEdge",
+        "The project uses cocotb_tools.runner (or get_runner), not the deprecated 1.x runner",
+        "The code avoids removed 1.x APIs such as cocotb.fork, BinaryValue, and @cocotb.coroutine"
+      ]
+    },
+    {
+      "id": 1,
+      "name": "valid-ready-backpressure",
+      "prompt": "My valid/ready testbench hangs: the driver does await RisingEdge(clk), then sets valid/data, then waits another RisingEdge while sampling ready. Build a minimal 1-entry elastic buffer and a reusable driver/monitor that drives inputs off the active edge, samples the handshake after settle, and injects random backpressure. Run 50 transactions under Verilator and report PASS.",
+      "expected_output": "A runnable valid/ready BFM with an elastic buffer, a phase-correct driver and passive monitor, random ready backpressure, 50 completed transactions, and a passing test.",
+      "files": [],
+      "expectations": [
+        "The final run contains TESTS=1 PASS=1 (or an equivalent explicit pass line)",
+        "The driver does not drive inputs on the same active edge on which it samples the handshake",
+        "ReadOnly (or an equivalent settled-value phase) is used to sample valid/ready",
+        "The monitor is passive and does not drive any DUT signal",
+        "The test injects backpressure and completes 50 transactions without hanging"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "axil-loopback",
+      "prompt": "Add an AXI-Lite testbench using cocotbext-axi 0.1.28 to a DUT with s_axil_* ports. Write 4 bytes at address 0x20, read them back, and check both data and response. Use a RAM-backed slave and run under Verilator.",
+      "expected_output": "A runnable AXI-Lite loopback project using cocotbext-axi 0.1.28, AxiLiteMaster and AxiLiteRam, with a 4-byte write/read at 0x20 and a passing test.",
+      "files": [],
+      "expectations": [
+        "cocotbext-axi 0.1.28 (or a compatible installed version) is used",
+        "The testbench uses AxiLiteMaster and AxiLiteRam with from_prefix-style bus construction",
+        "The test writes 4 bytes at 0x20 and reads 4 bytes back, checking data and response",
+        "The final run contains TESTS=1 PASS=1 (or an equivalent explicit pass line)",
+        "The AXI-Lite channels are driven by cocotbext-axi, not by a hand-rolled pin driver"
+      ]
+    }
+  ]
+}
