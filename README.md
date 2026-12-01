@@ -7,6 +7,7 @@
 ## Skills (技能)
 
 - **Verible Skill**: 为 SystemVerilog/Verilog 提供 Lint、格式化及语法检查的完整工具链支持。
+- **cocotb-dv Skill**: 构建、运行、调试 cocotb 2.x 验证 testbench;含可运行模板、BFM、AXI-Lite 回环示例与官方文档 RST 源码索引。
 
 ## Subagents (子代理)
 
