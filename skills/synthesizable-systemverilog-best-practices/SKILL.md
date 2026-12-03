@@ -279,26 +279,45 @@ Packages are the "single source of truth" for shared types, constants, and logic
 
 Code should be self-documenting through precise signal naming, while discarding dogmatic prefix/suffix rules. The ultimate goal is readability and abstraction.
 
+Do not overuse abbreviations. Use them only in the following cases:
+1. Common domain knowledge: `clk`, `rst`, `qos`, `addr`, `en`, `_n`, etc.
+2. Names defined by a standard bus.
+3. Shared prefixes or suffixes for a related group of signals that communicate their relationship. Their meaning must be explained in a block comment.
+
 ### 3.1 Module Definitions
 
 - **Prefix grouping**: submodules of a large module should inherit the logical prefix of their parent module.
 - **One module per file**: except for cell libraries, each file should contain exactly one module.
-- **Packages**: use the `_pkg` suffix.
-- **Interfaces**: use the `_if` suffix.
-- **Top level**: top-level modules use the `_top` suffix.
+- **Top level**: use the `_top` suffix when declaring the top-level module.
+- `package`:
+  - Use the `_pkg` suffix when declaring the package.
+- `interface`:
+  - Use the `_if` suffix when declaring the interface.
+  - Do not use the `_if` suffix when declaring a port.
+  - Do not use the `_if` suffix when instantiating it.
 
 ### 3.2 Type Definitions
 
-- `type` should use the `_t` suffix.
-- `modport` should use the `_mp` suffix.
-- `enum` should be defined via `typedef` and use the `_e` suffix.
-- `struct` should be defined via `typedef` and use the `_t` or `_s` suffix.
+- `type`:
+  - Use the `_t` suffix when declaring the type.
+  - Do not use the `_t` suffix when declaring a port.
+  - Do not use the `_t` suffix when instantiating it.
+- `modport`:
+  - Use the `_mp` suffix when declaring the modport.
+  - Do not use the `_mp` suffix when declaring a port.
+- `enum`:
+  - Define it via `typedef` and use the `_e` suffix when declaring it.
+  - Do not use the `_e` suffix when declaring a port.
+- `struct packed`:
+  - Define it via `typedef` and use the `_t` or `_s` suffix when declaring it.
+  - Do not use the `_t` or `_s` suffix when declaring a port.
 
 ### 3.3 Constants and Macros
 
 - **Constants**: use only `localparam` and `parameter`. They should be named in `ALL_CAPS_WITH_UNDERSCORES`.
-  - **Explicit types**: it is strongly recommended to give constants explicit data types (e.g., `parameter int WIDTH = 8` or `parameter logic [7:0] VAL = 8'hFF`) to reinforce strong type checking and prevent unintended implicit truncation during synthesis.
-  - **Do not use the `string` type**: for parameters that store strings, **do not use SystemVerilog's `string` type**, because legacy Verilog modules cannot override it at instantiation. Use a sufficiently wide logic vector instead (e.g., `parameter logic [8*16-1:0] MODE = "DEFAULT"`).
+    - **Explicit types**: it is strongly recommended to give constants explicit data types (e.g., `parameter int WIDTH = 8` or `parameter bit [7:0] VAL = 8'hFF`) to reinforce strong type checking and prevent unintended implicit truncation during synthesis.
+    - **Do not use the `string` type**: for parameters that store strings, **do not use SystemVerilog's `string` type**, because legacy Verilog modules cannot override it at instantiation.
+      Use a sufficiently wide logic vector instead (e.g., `parameter logic [8*16-1:0] MODE = "DEFAULT"`).
 - **Macros (`define`)**: also use `ALL_CAPS_WITH_UNDERSCORES`. They are discouraged for general constants.
   - _Allowed exception 1_: global control macros (e.g., `` `ifdef FPGA ``, assertion switches).
   - _Allowed exception 2_: large-scale, irregular repetitive code generation. Clean up with `` `undef `` at the end of the module.
