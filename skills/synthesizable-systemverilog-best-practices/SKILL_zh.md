@@ -278,26 +278,45 @@ endmodule
 
 代码应通过准确的信号命名实现自文档化，同时摒弃教条式的前缀/后缀规则。最终目标是提高可读性和抽象程度。
 
+不要滥用缩写，只有以下情况用缩写：
+1. 领域常识： `clk` `rst` `qos` `addr` `en` `_n` ...
+2. 标准总线中的定义。
+3. 公共前后缀。如果一系列相关信号，要表示他们的关系，可以给他们公共前后缀。但是必须在块注释里说明含义。
+
 ### 3.1 模块定义
 
 - **前缀分组**：大模块的子模块应继承其父模块的逻辑前缀。
 - **一文件一模块**：除单元库（cell lib）外，其他文件应只包含一个模块。
-- **包**：包使用 `_pkg` 后缀。
-- **接口**：接口使用 `_if` 后缀。
-- **顶层**：顶层模块使用 `_top` 后缀。
+- **顶层**：顶层 Declaration 时使用 `_top` 后缀。
+- `package`：
+  - Package Declaration 时，使用 `_pkg` 后缀。
+- `interface`： 
+  - Declaration 时，使用 `_if` 后缀。
+  - Port Declaration 时，不使用 `_if` 后缀。
+  - Instantiation 时，不使用 `_if` 后缀。
 
 ### 3.2 类型定义
 
-- `type` 应使用 `_t` 后缀。
-- `modport` 使用 `_mp` 后缀。
-- `enum` 应通过 `typedef` 定义并使用 `_e` 后缀。
-- `struct` 应通过 `typedef` 定义并使用 `_t` 或 `_s` 后缀。
+- `type`：
+  - Declaration 时，使用 `_t` 后缀。
+  - Port Declaration 时，不使用 `_t` 后缀。
+  - Instantiation 时，不使用 `_t` 后缀。
+- `modport`:
+  - Declaration 时，使用 `_mp` 后缀。
+  - Port Declaration 时，不使用 `_mp` 后缀。
+- `enum`:
+  - Declaration 时，应通过 `typedef` 定义并使用 `_e` 后缀。
+  - Port Declaration 时，不使用 `_e` 后缀。
+- `struct packed`:
+  - Declaration 时，应通过 `typedef` 定义并使用 `_t` 或 `_s` 后缀。
+  - Port Declaration 时，不使用 `_t` 或 `_s` 后缀。
 
 ### 3.3 常量与宏
 
 - **常量**：只使用 `localparam` 和 `parameter`。它们应使用 `全大写加下划线` 的方式命名。
-    - **显式类型**：强烈建议为常量显式指定数据类型（例如 `parameter int WIDTH = 8` 或 `parameter logic [7:0] VAL = 8'hFF`），以加强强类型检查，防止综合期间发生意外的隐式截断。
-    - **不要使用 `string` 类型**：对于存储字符串的参数，**不要使用 SystemVerilog 的 `string` 类型**，因为旧版 Verilog 模块在例化时无法覆盖它。应改用足够宽的 logic 向量（例如 `parameter logic [8*16-1:0] MODE = "DEFAULT"`）。
+    - **显式类型**：强烈建议为常量显式指定数据类型（例如 `parameter int WIDTH = 8` 或 `parameter bit [7:0] VAL = 8'hFF`），以加强强类型检查，防止综合期间发生意外的隐式截断。
+    - **不要使用 `string` 类型**：对于存储字符串的参数，**不要使用 SystemVerilog 的 `string` 类型**，因为旧版 Verilog 模块在例化时无法覆盖它。
+      应改用足够宽的 logic 向量（例如 `parameter logic [8*16-1:0] MODE = "DEFAULT"`）。
 - **宏（`define`）**：同样使用 `全大写加下划线`。不鼓励将其用于一般常量。
     - _允许的例外 1_：全局控制宏（例如 `` `ifdef FPGA ``、断言开关）。
     - _允许的例外 2_：大规模、不规则的重码生成。在模块末尾使用 `` `undef `` 进行清理。
