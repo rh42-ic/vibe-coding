@@ -1,4 +1,5 @@
 ---
+
 name: synthesizable-systemverilog-best-practices
 description: "编写可综合、现代化且结构化的 SystemVerilog RTL 代码的最佳实践。当用户要求编写新的 Verilog RTL 模块、重构或审查现有 Systemverilog RTL 时，触发此技能。注意，编写验证代码，如 testbench 时，此 skill **不适用**"
 ---
@@ -64,22 +65,71 @@ description: "编写可综合、现代化且结构化的 SystemVerilog RTL 代�
 
 两种做法没有优劣，它们经常一起使用，目的是以**最好的可读性**完成参数化。
 
-### 1.3.3 停止滥用 for
+更详细的参数化语法，请参照 2.7 节。
+
+### 1.3.3 强调内聚
+
+一种常见的错误做法，是把写软件的习惯带入硬件，试图“一次处理一个数组”。
+这在软件开发中是有性能意义的——它能有效提高 cache line 命中率、利于编译优化。
+
+反模式：把 `for` 散落在各个 `always` 块中。**不要这么做**：
+
+```systemverilog
+// DON'T do this
+logic [KN-1:0][W1-1:0] sig1;
+logic [KN-1:0][W2-1:0] sig2;
+
+always_ff @(posedge clk) begin 
+    for (int k = 0; k < KN; k++) begin 
+        // sig1[k] ...
+    end
+end
+
+always_comb begin 
+    for (int k = 0; k < KN; k++) begin 
+        // sig2[k] ...
+    end
+end
+```
+
+但在 HDL 中，这种做法没有任何意义，其最终构成的电路拓扑并没有任何区别。
+而在多个不同的地方一遍又一遍地写 `for`，最终会造成可读性的灾难。
+
+正模式：强调逻辑内聚，在子模块（sub module）或 generate block 中完成内聚的功能：
+
+```systemverilog
+type1_t [KN-1:0] sig1; // 需要暴露的
+
+for (genvar k = 0; k < KN; k++) begin : g_blk1
+    type2_t sig2; // 不需要暴露的
+    
+    always_ff @(posedge clk) begin 
+        // sig1[k] ...
+    end
+    
+    always_comb begin 
+        // sig2 ...
+    end
+end
+```
+
+### 1.3.4 停止滥用 for
 
 SV 作为验证语言时会大量使用 `for` 循环；但在编写可综合代码时，基本上只使用 `generate for`，
 很少会在 `always` 过程块中直接使用 `for`。
 
-* 在硬件描述语言中，`for` 循环会被展开成实体电路，其数量必须在综合阶段就被确定。
+- 在硬件描述语言中，`for` 循环会被展开成实体电路，其数量必须在综合阶段就被确定。
   此时，一切 `for` 都可以直接手动展开，`for` 的存在意义大打折扣。其意义一般仅限于以下两种场景：
-  * 逻辑重复次数引入了 `parameter` 硬件参数
-  * 逻辑重复次数很大，手动展开编写会影响可读性
-* 单个 `always` 块中的逻辑难以实现复杂电路。重复电路往往由大量信号声明、触发器和组合逻辑共同构成。
+  - 逻辑重复次数引入了 `parameter` 硬件参数
+  - 逻辑重复次数很大，手动展开编写会影响可读性
+- 单个 `always` 块中的逻辑难以实现复杂电路。重复电路往往由大量信号声明、触发器和组合逻辑共同构成。
   此时一般使用 `generate for`，而不是在 `always` 块中直接使用 `for`。
-* SV 更强大的位运算和向量/流操作，降低了简单逻辑使用 `for` 的必要性。
-* 电路中大量复制的 cell 一般会有专用电路优化，通常会要求使用标准 RTL 库（如 DesignWare、ChipWare 等），或者直接使用 mega cell。
-* 在硬件描述语言中滥用 `for`，会导致可读性下降，并给后端流程带来额外困难。
+- SV 更强大的位运算和向量/流操作，降低了简单逻辑使用 `for` 的必要性。
+- 电路中大量复制的 cell 一般会有专用电路优化，通常会要求使用标准 RTL 库（如 DesignWare、ChipWare 等），或者直接使用 mega cell。
+- 在硬件描述语言中滥用 `for`，会导致可读性下降，并给后端流程带来额外困难。
 
 遇到重复逻辑时，按以下原则判断是否使用 `for`：
+
 - 复杂，内聚强 -> 拆分为子 `module`
 - 复杂，外部连接多 -> 使用 `generate for`
 - 经典电路 -> 调用标准 RTL 库
@@ -169,48 +219,48 @@ endmodule
 - **位等价**：打包类型与扁平位向量在物理上是等价的。直接赋值（`array_a = vector_b`）或接口连接即可。
 - **自然索引**：避免手动计算位偏移（如 `data[i*WIDTH +: WIDTH]`）。直接使用打包数组或结构体的索引访问元素。
 
-    ```systemverilog
-    // 传统 Verilog 模式
-    assign payload = { awid, awaddr };
-    assign mask    = { 8'hff, 32'h0000_0000 };
+  ```systemverilog
+  // 传统 Verilog 模式
+  assign payload = { awid, awaddr };
+  assign mask    = { 8'hff, 32'h0000_0000 };
 
-    // 使用 packed struct 编写可靠易读的代码
-    // 先定义结构
-    typedef struct packed {
-        logic [ID_WIDTH  -1:0] id;
-        logic [ADDR_WIDTH-1:0] addr;
-    } payload_s;
+  // 使用 packed struct 编写可靠易读的代码
+  // 先定义结构
+  typedef struct packed {
+      logic [ID_WIDTH  -1:0] id;
+      logic [ADDR_WIDTH-1:0] addr;
+  } payload_s;
 
-    // 声明
-    payload_s payload, mask;
+  // 声明
+  payload_s payload, mask;
 
-    // 让 lint 帮助检查位宽
-    assign payload.id   = awid;
-    assign payload.addr = awaddr;
-    assign mask.id      = '1;
-    assign mask.addr    = '0;
+  // 让 lint 帮助检查位宽
+  assign payload.id   = awid;
+  assign payload.addr = awaddr;
+  assign mask.id      = '1;
+  assign mask.addr    = '0;
 
-    // packed struct 可以直接当作 vector 一样使用，完全合规
-    assign masked_load = payload & mask;
-    ```
+  // packed struct 可以直接当作 vector 一样使用，完全合规
+  assign masked_load = payload & mask;
+  ```
 
 ### 2.4 包管理与参数化
 
 包（package）是共享类型、常量和逻辑的"单一事实来源"；它们对综合器的 elaboration（细化）阶段非常友好。
 
 - **集中计算参数**：在包内集中计算跨模块的位宽和深度。使用直接计算或静态 `function` 都是极好的方法。
-    - _端口宽度管理_：当子模块不需要全局参数覆盖时，考虑在包中定义与端口相关的宽度。
-    - _包导入（头文件式导入）_：`package` 的 `import` 可以直接放在模块头部，而不必放在模块体内。
-      例如：`module my_module import my_pkg::*; ( input my_struct_t data_in );`
+  - _端口宽度管理_：当子模块不需要全局参数覆盖时，考虑在包中定义与端口相关的宽度。
+  - _包导入（头文件式导入）_：`package` 的 `import` 可以直接放在模块头部，而不必放在模块体内。
+    例如：`module my_module import my_pkg::*; ( input my_struct_t data_in );`
 - **分层设计**：避免将原始配置与派生逻辑混在一起。将项目级静态常量放在**配置包（Config Package）**中，
   将派生的宽度、类型和函数放在**派生包（Derived Package）**中（后者 `import` 或 `export` 前者）。
 - **数据抽象**：封装逻辑的一个巧妙方法是，在同一个包内将 `typedef struct packed` 与可综合的"方法"（`function`）配对使用，实现轻量级的逻辑封装。
 - **覆盖策略**：由于包内容静态固定、无法被覆盖：
-    - _大型 SoC_：考虑使用外部脚本和配置文件来生成 SystemVerilog 代码。
-    - _原生语法_：使用"结构体类型参数化"进行结构化模块配置（`parameter my_pkg::cfg_t CFG = my_pkg::DEFAULT_CFG`）。
+  - _大型 SoC_：考虑使用外部脚本和配置文件来生成 SystemVerilog 代码。
+  - _原生语法_：使用"结构体类型参数化"进行结构化模块配置（`parameter my_pkg::cfg_t CFG = my_pkg::DEFAULT_CFG`）。
 - **例外**：一些情况下，`package` 有其局限性：
-    - _子模块少_：此时不需要考虑定义共享，增加 `package` 并没有收益。
-    - _以不同的参数多次例化_：`package` 无法重载 `parameter`，如果一个参数需要在芯片中多次重载为不同的值，那么 `package` 并不能解决问题。
+  - _子模块少_：此时不需要考虑定义共享，增加 `package` 并没有收益。
+  - _以不同的参数多次例化_：`package` 无法重载 `parameter`，如果一个参数需要在芯片中多次重载为不同的值，那么 `package` 并不能解决问题。
 
 ### 2.5 接口封装
 
@@ -221,50 +271,50 @@ endmodule
 - **内部通信**：对于子模块间全局使用的信号束，创建专用的内部 `interface`，并通过 `modport` 分发。避免在顶层散布松散连线。
 - **无逻辑接口**：接口应专注于连线束和协议定义。避免在 `interface` 内放置复杂的组合控制逻辑（并发的断言语句是允许的）。
 - **例外**：`interface` 有其局限性：
-    - _作为 port 无法与非 interface 信号直接连接_：这意味着非标准总线的 `interface` 绝不应出现在交付模块顶层（top）的端口上，否则只会增加集成时的负担且毫无收益。
-    - _不便于做 harden core_：`interface` 展开后名称会发生变化。如果它出现在一个作为硬核（hard macro）的 IP 顶层，会给后端流程带来麻烦。
-      如果确实存在这种需求，必须额外提供一个 wrapper 模块，将其顶层接口转为扁平（flattened）风格。
+  - _作为 port 无法与非 interface 信号直接连接_：这意味着非标准总线的 `interface` 绝不应出现在交付模块顶层（top）的端口上，否则只会增加集成时的负担且毫无收益。
+  - _不便于做 harden core_：`interface` 展开后名称会发生变化。如果它出现在一个作为硬核（hard macro）的 IP 顶层，会给后端流程带来麻烦。
+    如果确实存在这种需求，必须额外提供一个 wrapper 模块，将其顶层接口转为扁平（flattened）风格。
 
 - **禁止从接口实例提取参数用于可综合代码**：在 `interface` *内部*定义和使用 `parameter` 是完全合法的。
   但是，**在外部可综合逻辑中从接口实例提取参数**是严格禁止的。此行为在部分综合工具中的兼容性极差，
   并且经常因与编译器的 elaboration（细化）顺序冲突而导致严重 bug。
 
-    ```systemverilog
-    interface my_if #(
-        parameter int WIDTH = 8
-    );
-        logic [WIDTH-1:0] my_vec;
-        modport my_mp (input my_vec);
-    endinterface
+  ```systemverilog
+  interface my_if #(
+      parameter int WIDTH = 8
+  );
+      logic [WIDTH-1:0] my_vec;
+      modport my_mp (input my_vec);
+  endinterface
 
-    module my_mod (
-        my_if.my_mp my_port
-    );
-        logic [my_port.WIDTH-1:0] my_signal;          // 禁止！
-        localparam int WIDTH = $bits(my_port.my_vec); // 禁止！
-        // WIDTH 依赖接口实例参数，在可综合代码中存在兼容性隐患，必须避免
-    endmodule
-    ```
+  module my_mod (
+      my_if.my_mp my_port
+  );
+      logic [my_port.WIDTH-1:0] my_signal;          // 禁止！
+      localparam int WIDTH = $bits(my_port.my_vec); // 禁止！
+      // WIDTH 依赖接口实例参数，在可综合代码中存在兼容性隐患，必须避免
+  endmodule
+  ```
 
 - **语法禁止在模块端口声明处指定接口参数**：`interface` 的 `parameter` 是在上层例化时被重载的，模块端口声明 `modport` 时无法指定。
   这是 SystemVerilog 本身的语法限制。对此，应在端口注释中与上层集成者明确约定，并配合断言在仿真初始化阶段进行检查。
 
-    ```systemverilog
-    module my_mod (
-        // m_axi parameters 约定:
-        //   AXI_ID_WIDTH   >= 7
-        //   AXI_ADDR_WIDTH >= 32
-        //   AXI_DATA_WIDTH == 64
-        axi4_if.my_mp m_axi
-    );
+  ```systemverilog
+  module my_mod (
+      // m_axi parameters 约定:
+      //   AXI_ID_WIDTH   >= 7
+      //   AXI_ADDR_WIDTH >= 32
+      //   AXI_DATA_WIDTH == 64
+      axi4_if.my_mp m_axi
+  );
 
-        // 仿真初始化时检查 m_axi 参数合法性（断言不参与综合，允许提取参数）
-        initial begin
-            assert ($bits(m_axi.awid) >= 7 && $bits(m_axi.awaddr) >= 32 && $bits(m_axi.wdata) == 64)
-                else $fatal(1, "m_axi parameter constraint violated!");
-        end
-    endmodule
-    ```
+      // 仿真初始化时检查 m_axi 参数合法性（断言不参与综合，允许提取参数）
+      initial begin
+          assert ($bits(m_axi.awid) >= 7 && $bits(m_axi.awaddr) >= 32 && $bits(m_axi.wdata) == 64)
+              else $fatal(1, "m_axi parameter constraint violated!");
+      end
+  endmodule
+  ```
 
 ### 2.6 语法糖
 
@@ -274,11 +324,71 @@ endmodule
 - 在状态机开发中，使用 `state inside {ST_IDLE, ST_RUN}` 之类的结构是表达输出的优雅方式。
 - `signal ==? 3'b1??` 可以优雅地实现无关位（don't-care bit）。
 
+### 2.7 参数化语法
+
+在 Verilog / SystemVerilog 中，参数化存在多种途径。
+
+**Parameters**
+
+Verilog 就已经可以使用 `parameter` 关键字给模块添加可在编译期改变的参数，SystemVerilog 进一步扩展了它的类型，使其功能更加强大。
+在硬件开发中，如果希望同一份代码以不同的参数在设计中多次例化，最常用的方法就是使用 `parameter`。
+它在改变位宽和深度时非常好用，也能配合 `generate if/case` 实现编译期分支。
+
+在编译阶段，综合器会先将 `parameter` / `localparam` / `type` 等全部求解完毕，从而产生多个版本的 module 代码。
+
+**宏定义**
+
+Verilog 继承了 C 语言的宏定义（`define`）。由于宏定义是纯文本处理，它是唯一一种能直接参数化端口（ports）是否存在的方法。
+
+但 IEEE 标准对于宏的作用域——“编译单元”（compilation unit）——存在模糊性，导致编译器存在两种做法：
+
+- 多文件编译单元（MFCU）：所有编译文件共享全局宏，本质上把文件列表中的所有文件拼接成一个大源码文件。
+- 单文件编译单元（SFCU）：每个文件相互独立，宏随文件结束而失效。
+
+这最终又导致宏文件（vh/svh）的管理存在多种方法：
+
+- **文件列表**：通过编译命令中的文件列表按顺序定义/清理宏。
+
+  ```
+  def.vh
+  mod.sv
+  undef.vh
+  ```
+- **源码 include**：在源码中直接 `include`，会在 incdir 列表里按顺序查找。
+
+  ```verilog
+  `include "def.vh"
+  module mod;
+  endmodule
+  `include "undef.vh"
+  ```
+- **单文件源码**：综合器看到的是一个拼装后的源码文件。
+
+  ```verilog
+  `include "def.vh"
+  `include "mod.sv"
+  `include "undef.vh"
+  ```
+
+多种方式共存造成的混乱至今仍困扰着工程师。多文件 include 用法更为常见，但无法处理文件重名问题。
+总的来说，**并不推荐使用 `define`**。对于不需要使用的端口，一般通过 tie（接固定电平）和 floating（悬空）来处理。
+
+**Packages**
+
+`package` 关键字是替代 `define` 的好方法，推荐使用。
+
+注意，package 内应使用 `localparam`，因为 package 没有上层模块，其中的参数**无法被重载**。
+和宏定义一样，同一份代码 import 的 package 是固定的，不能以不同的参数在设计中多次例化。
+
+在实际工程经验中，如果一定要实现“以不同的参数在设计中多次例化”，同时又需要用 package/define 组织参数，
+一般需要依赖脚本和额外工具，先进行“预编译”，产生不同版本的源码。
+
 ## 3. 命名风格
 
 代码应通过准确的信号命名实现自文档化，同时摒弃教条式的前缀/后缀规则。最终目标是提高可读性和抽象程度。
 
 不要滥用缩写，只有以下情况用缩写：
+
 1. 领域常识： `clk` `rst` `qos` `addr` `en` `_n` ...
 2. 标准总线中的定义。
 3. 公共前后缀。如果一系列相关信号，要表示他们的关系，可以给他们公共前后缀。但是必须在块注释里说明含义。
@@ -290,7 +400,7 @@ endmodule
 - **顶层**：顶层 Declaration 时使用 `_top` 后缀。
 - `package`：
   - Package Declaration 时，使用 `_pkg` 后缀。
-- `interface`： 
+- `interface`：
   - Declaration 时，使用 `_if` 后缀。
   - Port Declaration 时，不使用 `_if` 后缀。
   - Instantiation 时，不使用 `_if` 后缀。
@@ -314,12 +424,12 @@ endmodule
 ### 3.3 常量与宏
 
 - **常量**：只使用 `localparam` 和 `parameter`。它们应使用 `全大写加下划线` 的方式命名。
-    - **显式类型**：强烈建议为常量显式指定数据类型（例如 `parameter int WIDTH = 8` 或 `parameter bit [7:0] VAL = 8'hFF`），以加强强类型检查，防止综合期间发生意外的隐式截断。
-    - **不要使用 `string` 类型**：对于存储字符串的参数，**不要使用 SystemVerilog 的 `string` 类型**，因为旧版 Verilog 模块在例化时无法覆盖它。
-      应改用足够宽的 logic 向量（例如 `parameter logic [8*16-1:0] MODE = "DEFAULT"`）。
+  - **显式类型**：强烈建议为常量显式指定数据类型（例如 `parameter int WIDTH = 8` 或 `parameter bit [7:0] VAL = 8'hFF`），以加强强类型检查，防止综合期间发生意外的隐式截断。
+  - **不要使用 `string` 类型**：对于存储字符串的参数，**不要使用 SystemVerilog 的 `string` 类型**，因为旧版 Verilog 模块在例化时无法覆盖它。
+    应改用足够宽的 logic 向量（例如 `parameter logic [8*16-1:0] MODE = "DEFAULT"`）。
 - **宏（`define`）**：同样使用 `全大写加下划线`。不鼓励将其用于一般常量。
-    - _允许的例外 1_：全局控制宏（例如 `` `ifdef FPGA ``、断言开关）。
-    - _允许的例外 2_：大规模、不规则的重码生成。在模块末尾使用 `` `undef `` 进行清理。
+  - _允许的例外 1_：全局控制宏（例如 `` `ifdef FPGA ``、断言开关）。
+  - _允许的例外 2_：大规模、不规则的重码生成。在模块末尾使用 `` `undef `` 进行清理。
 - **枚举值**：同样使用 `全大写加下划线`，且同一枚举内的枚举名必须使用相同前缀，默认使用 `ST_`。
 
 ### 3.4 信号例化
@@ -332,9 +442,9 @@ endmodule
 - **时钟**：通常命名为 `clk`。
 - **复位**：通常命名为 `rst_n`。除非协议另有规定，如 AMBA 的 `aresetn` 或 `presetn`。
 - **流水级**：对于长流水线，使用 `_s{n}` 表示信号被计算或使用的级数，形成良好的规则：
-    - 组合逻辑：`yyy_s{k} = f(xxx_s{k})`。
-    - 寄存器：`zzz_s{k+1} <= zzz_s{k}`。
-    - RAM：`read_addr{k}` -> `read_data{k+1}`
+  - 组合逻辑：`yyy_s{k} = f(xxx_s{k})`。
+  - 寄存器：`zzz_s{k+1} <= zzz_s{k}`。
+  - RAM：`read_addr{k}` -> `read_data{k+1}`
 
 避免一些被 Verilog 风格代码推崇但并非好主意的做法：
 
@@ -361,9 +471,9 @@ endmodule
 1. **状态类型**：使用类型化枚举定义状态：`typedef enum logic [x:0] {ST_IDLE, ST_RUN} state_e;`
 2. **状态变量**：使用 `state_e state;` 和 `state_e state_next;`。
 3. **结构**：
-    - _第 1 段（时序）_：`always_ff` 更新 `state <= state_next;`。
-    - _第 2 段（组合）_：`always_comb` 使用 `case (state)` 计算 `state_next`。
-    - _第 3 段（输出）_：基于 `state` 计算输出的逻辑。
+   - _第 1 段（时序）_：`always_ff` 更新 `state <= state_next;`。
+   - _第 2 段（组合）_：`always_comb` 使用 `case (state)` 计算 `state_next`。
+   - _第 3 段（输出）_：基于 `state` 计算输出的逻辑。
 
 ## 5. 仿真与综合一致性
 
@@ -402,15 +512,15 @@ endmodule
 - **异步复位**：默认使用异步复位（`or negedge rst_n`）。这不仅显著降低了 ASIC 后端物理设计的难度并节省面积，在现代 FPGA 设计中也被强烈推荐（异步复位更容易设置 false path，避免消耗 GBUF 等专用资源）。
 - **无需复位**：像 `data` 或 `payload` 这类由 `valid` 等控制标志限定有效性的数据信号，通常**不需要复位**，这样可以显著节省 ASIC 面积和布线资源。RAM 内部的寄存器通常也不复位。
 - **扇出**：在大型模块设计中，避免创建直接驱动所有寄存器的超级控制信号（如软复位/开关），因为如此巨大的扇出会导致布线拥塞。
-    - 正确的做法是通过少量本地寄存器，用这些全局信号生成本地次级控制信号。
-    - 另一种正确的做法是让控制信号随数据流和流水线一起传播。
+  - 正确的做法是通过少量本地寄存器，用这些全局信号生成本地次级控制信号。
+  - 另一种正确的做法是让控制信号随数据流和流水线一起传播。
 
 ## 7. Lint 清洁度
 
 - 在 `package` 内始终使用 `localparam`。
 - 在 `always_ff` 中使用 `case` 语句的 Lint 困境："不完整的 case"会触发警告，但加上 `default: b <= b;` 又会在低功耗分析时触发"缺少使能"（missing enable）警告。
-    1. `unique0`：在 `always_ff` 块中，如果寄存器仅在特定匹配时更新（0 或 1 个匹配），使用 `unique0 case`。
-    2. `default: ;`：对于允许零个或多个匹配的场景，直接写一个这样的空 default，或者 `default: begin end`。
-    3. 或者，用 `if` 语句实现。
+  1. `unique0`：在 `always_ff` 块中，如果寄存器仅在特定匹配时更新（0 或 1 个匹配），使用 `unique0 case`。
+  2. `default: ;`：对于允许零个或多个匹配的场景，直接写一个这样的空 default，或者 `default: begin end`。
+  3. 或者，用 `if` 语句实现。
 - `function` 应显式将其生命周期标注为 `automatic`。
 - 使用静态转换（static cast）预先处理参与计算的信号，统一它们的位宽和符号。这可以避免许多误报的 Lint 警告。
