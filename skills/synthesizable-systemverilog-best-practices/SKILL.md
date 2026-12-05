@@ -113,7 +113,32 @@ for (genvar k = 0; k < KN; k++) begin : g_blk1
 end
 ```
 
-### 1.3.4 Stop Abusing `for`
+## 1.4 Readability First
+
+HDLs have their own criteria for readability. Several disciplines emphasized since the Verilog era remain essential:
+
+- When writing a state machine, use a three-block FSM.
+- Do not handle too many unrelated flip-flops inside a single `always_ff` block.
+- Do not write nested `if` or ternary-operator hell; when there are many conditional branches, consider expressing their combinations with `case ({...}) inside`.
+- If combinational logic is complex, do not try to cram it into a single expression; factor out meaningful intermediate logic and declare more intermediate variables or functions.
+
+New rules under modern SystemVerilog syntax:
+
+```systemverilog
+a = b[c[d]][e][f[g]];  // 🙅‍♂️ Do not write [] nesting hell like this
+```
+
+### 1.4.1 Concise, Compact Modules
+
+In the Verilog era, syntax limitations made it difficult to write code that was both concise and highly readable — splitting modules too finely filled the code with port declarations and wiring.
+
+In the SystemVerilog era, features such as `package`, `struct`, and `interface` make module integration and interconnection much easier while significantly increasing code density. We should therefore keep module sizes under control. The principle is simple — the goal of limiting line counts is to improve readability, not to enforce a dogmatic rule:
+
+- Keep the logic line count of each submodule reasonable; split out submodules and functions in time.
+- When the same logic can be written in multiple ways, prefer the concise and intuitive expression instead of cramming too much logic onto one line.
+- Leverage `interface` and `struct packed` to eliminate mechanical, repetitive signal declarations.
+
+### 1.4.2 Stop Abusing `for`
 
 When SV is used as a verification language, `for` loops are used extensively; however, when writing synthesizable code, you should almost exclusively use `generate for`,
 and rarely use a procedural `for` directly inside an `always` block.
@@ -136,7 +161,7 @@ When encountering repetitive logic, decide whether to use `for` according to the
 - Simple logic with many or parameterized repetitions -> use a procedural `for`, preferably encapsulated inside a `function`
 - Simple logic with a small, fixed number of repetitions -> unroll manually
 
-## 1.4 Commenting Guidelines
+## 1.5 Commenting Guidelines
 
 High-quality comments should supplement the code, not translate it line by line. The core principles are the following four:
 
@@ -205,11 +230,54 @@ endmodule
 
 ### 2.2 Type Definitions, Declarations, and Procedural Blocks
 
-Make extensive use of `typedef` — define types first, then declare signals — to significantly improve code readability.
 Legacy Verilog code that lacks type abstraction and is littered with bare `wire [W-1:0]` declarations has poor readability and is difficult to maintain.
 
 - **`logic` type**: use `logic` for all standard signals. Use `wire` sparingly, only for tri-state or multi-driver signals. The use of `reg` is prohibited.
 - **Procedural blocks**: use `always_comb`, `always_ff`, and `always_latch`.
+
+Combined with the `typedef` keyword and `type` parameters, defining types before declaring signals significantly improves code readability.
+
+#### 2.2.1 Static Type Casting
+
+Legacy Verilog has an annoying problem: in the example below, if you do not know how parameters `A` and `B` will be overridden, yet you know the assignment is semantically safe, how do you assign `b` to `a`?
+
+```verilog
+wire [A-1:0] a;
+wire [B-1:0] b;
+
+assign a = b;         // Triggers a severe lint warning when B > A
+assign a = b[A-1:0];  // Syntax/elaboration error when B < A
+
+always @(posedge clk)
+    b <= b + 3;       // 3 defaults to 32-bit wide, causing a lint width-mismatch warning
+```
+
+The right approach in SystemVerilog:
+
+```systemverilog
+typedef logic [A-1:0] data_a_t;
+typedef logic [B-1:0] data_b_t; // Good habit: define types first
+
+data_a_t a;
+data_b_t b;
+
+assign a = data_a_t'(b); // Clearly expresses intent: truncate upper bits or zero-extend
+
+always_ff @(posedge clk) begin
+    b <= b + data_b_t'(3); // Clearly expresses bit-width intent
+end
+```
+
+Static type casting is also much cleaner for comparisons and arithmetic across different bit widths:
+
+```systemverilog
+d8b_t  num8;
+d10b_t num10;
+
+// Stop writing ugly { 2'b0, num8 }
+// And do not compare directly, which produces lint noise
+assign cmp = num10 < d10b_t'(num8);
+```
 
 ### 2.3 Packed Data Structures
 
@@ -220,12 +288,17 @@ Modern SystemVerilog encourages the use of structured types for data manipulatio
 - **Bit equivalence**: packed types are physically equivalent to flat bit vectors. Direct assignment (`array_a = vector_b`) or interface connection works directly.
 - **Natural indexing**: avoid manually computing bit offsets (e.g., `data[i*WIDTH +: WIDTH]`). Index elements of packed arrays or structs directly.
 
-  ```systemverilog
-  // Legacy Verilog pattern
+  ```verilog
+  // Legacy Verilog pattern (discouraged)
   assign payload = { awid, awaddr };
   assign mask    = { 8'hff, 32'h0000_0000 };
+  assign bid     = payload[39:32];
+  assign wdata[i*8+:8] = 0;
+  ```
 
-  // Use packed struct to write reliable, readable code
+Use `packed struct` to write reliable, readable code:
+
+  ```systemverilog
   // Define the structure first
   typedef struct packed {
       logic [ID_WIDTH  -1:0] id;
@@ -235,14 +308,18 @@ Modern SystemVerilog encourages the use of structured types for data manipulatio
   // Declare signals
   payload_s payload, mask;
 
-  // Let lint help check bit widths
+  // Let the compiler compute offsets and let lint check bit widths
   assign payload.id   = awid;
   assign payload.addr = awaddr;
   assign mask.id      = '1;
   assign mask.addr    = '0;
+  assign bid          = payload.id;
 
   // A packed struct can be used directly just like a vector, fully legal
   assign masked_load = payload & mask;
+
+  // Cleaner multidimensional array indexing; stop writing [i*8+:8]
+  logic [WB-1:0][7:0] wdata;
   ```
 
 ### 2.4 Package Management and Parameterization
@@ -268,7 +345,7 @@ Packages are the "single source of truth" for shared types, constants, and logic
 - **External buses**: prefer the standard `interface` definitions already available in the SoC RTL library (especially AMBA/SoC buses such as AXI and APB).
 - **Modports**: define `modport`s inside the `interface` (e.g., `manager`, `subordinate`).
   When a module connects to an interface, specify the `modport` in its port list (e.g., `my_bus_if.subordinate bus`).
-- **Data bundling**: for data-intensive interfaces, import the `packed struct` definitions inside the interface to keep the modports clean and logically grouped (leveraging the types from Section 1.1).
+- **Data bundling**: for data-intensive interfaces, import the `packed struct` definitions inside the interface to keep the modports clean and logically grouped (leveraging the type-definition principles above).
 - **Internal communication**: for signal bundles shared globally between submodules, create dedicated internal `interface`s and distribute them via `modport`s. Avoid scattering loose wires at the top level.
 - **Logic-free interfaces**: interfaces should focus on wire bundles and protocol definitions. Avoid placing complex combinational control logic inside an `interface` (concurrent assertion statements are allowed).
 - **Exceptions**: `interface`s have their limitations:
@@ -454,8 +531,8 @@ Avoid practices that Verilog-style code glorifies but that are not good ideas:
 
 ### 3.5 Instance Naming
 
-- Module instance names should use the `U_` prefix.
-- Generate block instance names should use the `G_` prefix.
+- Module instance names should use the `U_`, `u_`, `i_`, or `inst_` prefix.
+- Generate block labels should use the `G_`, `g_`, or `gen_` prefix.
 
 ## 4. State Machines and Logic Separation
 
