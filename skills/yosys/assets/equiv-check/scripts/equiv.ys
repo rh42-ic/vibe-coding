@@ -1,0 +1,25 @@
+# Formal equivalence checking between golden and revised RTL
+
+# 1. Load & elaborate golden design
+read_verilog rtl/alu_gold.v
+hierarchy -check -top alu_demo
+proc; flatten; opt; memory; techmap; opt
+# async2sync converts async-reset FFs so equiv_simple/equiv_induct can model them via SAT
+async2sync
+design -stash gold
+
+# 2. Load & elaborate revised design
+read_verilog rtl/alu_rev.v
+hierarchy -check -top alu_demo
+proc; flatten; opt; memory; techmap; opt
+async2sync
+design -stash gate
+
+# 3. Build equivalence miter and prove
+design -copy-from gold -as gold alu_demo
+design -copy-from gate -as gate alu_demo
+equiv_make gold gate equiv
+prep -top equiv
+equiv_simple
+equiv_induct
+equiv_status -assert

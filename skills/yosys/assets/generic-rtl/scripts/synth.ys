@@ -1,0 +1,9 @@
+# Target-independent SystemVerilog RTL synthesis script
+read_slang --top acc_pipe rtl/acc_pipe.sv
+synth -top acc_pipe
+check -nolatches -assert
+ltp -noff
+tee -o build/stat.txt stat
+tee -o build/stat.json stat -json
+write_verilog -noattr build/acc_pipe_generic.v
+write_json build/acc_pipe_generic.json

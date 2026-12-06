@@ -1,0 +1,45 @@
+{
+  "skill_name": "yosys",
+  "evals": [
+    {
+      "id": 0,
+      "name": "nangate45-asic-synth-and-report",
+      "prompt": "Set up a runnable Yosys ASIC synthesis project in the output directory for an 8-bit synchronous FIFO or pipelined accumulator using Nangate45 (<PDK_ROOT>/nangate45/lib/NangateOpenCellLibrary_typical.lib) with a 1500 ps target delay, excluding TAPCELL_X1, FILLCELL_X1, AOI211_X1, and OAI211_X1. Run Yosys synthesis, generate stat.txt, stat.json, and a synthesized Verilog netlist, and explain the synthesis report (total area, sequential area percentage, cell breakdown, pre-map logic depth, and check status).",
+      "expected_output": "A runnable Yosys ASIC synthesis project targeting Nangate45, synthesized netlist and stat reports, and an accurate report interpretation referencing observed numbers.",
+      "files": [],
+      "assertions": [
+        "Synthesized Verilog netlist and stat.json / stat.txt outputs are generated",
+        "check -mapped (or check) reports 0 problems and zero unmapped $ or $_ cells remain",
+        "Report summary accurately states total chip area, sequential area percentage, and cell counts matching stat.json",
+        "Pre-map logic depth (ltp -noff) is reported without false sequential loop warnings",
+        "Tie cells (LOGIC1_X1/LOGIC0_X1) or hilomap and dont_use exclusions are configured"
+      ]
+    },
+    {
+      "id": 1,
+      "name": "tcl-non-ascii-and-latch-diagnosis",
+      "prompt": "Create a Yosys Tcl synthesis script (yosys -c) that works with UTF-8 paths like /path/to/中文目录/nangate45/lib/NangateOpenCellLibrary_typical.lib, synthesizes a small Verilog FSM with an intentional incomplete case statement (to test latch detection) vs a fixed version, and explain how to spot the inferred latch and fix it from the Yosys synthesis report.",
+      "expected_output": "A working Tcl script using encoding system utf-8 and yosys proc, demonstrating latch detection (check -nolatches / DLH_X1 or DLL_X1 in stat) and clean fix verification.",
+      "files": [],
+      "assertions": [
+        "The Tcl script includes encoding system utf-8 so non-ASCII paths load without mojibake",
+        "The Tcl script uses 'yosys proc' instead of bare 'proc' to avoid Tcl command collision",
+        "Synthesis succeeds on Nangate45 for the fixed RTL with 0 latches and 0 check problems",
+        "Explanation clearly identifies how latches appear in check -nolatches and stat (DLH_X1/DLL_X1/$dlatch)"
+      ]
+    },
+    {
+      "id": 2,
+      "name": "tiered-doc-lookup-and-equiv",
+      "prompt": "Using the Yosys 0.71 documentation, look up: (1) how abc -constr and -D options work, (2) the difference between $adff and $sdff internal cells, and (3) why equiv_simple fails on async-reset flip-flops and which pass must run before equiv_make. Then verify your answer with a minimal equivalence-checking Yosys run.",
+      "expected_output": "Accurate answers grounded in Yosys 0.71 command/cell docs (abc, $adff/$sdff, async2sync/clk2fflogic) plus a passing equiv_status -assert run.",
+      "files": [],
+      "assertions": [
+        "Accurately describes abc -constr (set_driving_cell, set_load in femtofarads) and -D (picoseconds delay target + dretime; retime -o {D})",
+        "Accurately contrasts $adff (ARST_POLARITY, ARST_VALUE async reset) and $sdff (SRST_POLARITY, SRST_VALUE sync reset)",
+        "Correctly identifies async2sync (or clk2fflogic) before equiv_make for async FF SAT modeling",
+        "Minimal equivalence checking script executes and prints Equivalence successfully proven"
+      ]
+    }
+  ]
+}
