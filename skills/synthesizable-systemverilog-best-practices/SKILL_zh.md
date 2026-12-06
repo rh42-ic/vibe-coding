@@ -20,7 +20,7 @@ description: "编写可综合、现代化且结构化的 SystemVerilog RTL 代�
 2. **搭建主模块原型**，确立其架构边界。
 3. **测试与编码并行**：
    1. **填充逻辑**（控制通路、数据通路、状态机）。
-   2. **编写并发 `assert`（断言）语句**。
+   2. **编写并发断言（`assert property`）**。
    3. **冒烟测试**：针对子模块快速搭建轻量级测试环境，通常使用简单的 testbench。
 4. **集成测试**：使用 UVM / cocotb 等现代验证方法学进行完备验证。
 
@@ -55,54 +55,61 @@ description: "编写可综合、现代化且结构化的 SystemVerilog RTL 代�
 
 与软件编程语言不同，硬件描述语言在综合阶段就会展开成确定性的实体电路。其参数化通常有两种思路：
 
-- **加法**：利用生成语法让代码在综合时按需展开。HDL 中的 `for` 循环有诸多限制，必须在综合前能够静态完全展开。
-- **减法**：直接按最大规格描述完整电路，通过将部分输入固定为常数、舍弃部分输出，让综合器在逻辑优化阶段自动裁剪冗余电路。
+- **加法**：生成式展开。利用生成语法让代码在综合时按需展开。HDL 中的 `for` 循环有诸多限制，必须在综合前能够静态完全展开。
+- **减法**：剪枝。直接按最大规格描述完整电路，通过将部分输入固定为常数、舍弃部分输出，让综合器在逻辑优化阶段自动裁剪冗余电路。
 
 两种做法并无绝对优劣，实际工程中往往结合使用，目标是以**最佳的可读性**完成参数化。
 
 更详细的参数化语法，请参见第 2.7 节。
 
-### 1.3.3 强调内聚
+### 1.3.3 强内聚
 
-一种常见的反模式是把软件思维带入硬件，试图“一次处理一个数组”。
-这在软件开发中确实有性能收益——能够有效提高 cache line 命中率并利于编译器优化。
-
-反模式：将 `for` 循环散落在各个 `always` 块中。**不要这么做**：
+一种常见的反模式是把软件思维带入硬件，试图“一次处理一个数组”（Struct of Arrays，SoA）。
+这在软件开发中确实有性能收益——能够有效提高 cache line 命中率并利于向量化。
+但在 HDL 中，这却是一种反模式。它唯一的收益或许只是让软件仿真稍微快一点点——几乎没有实际意义。
+在 HDL 中，这种写法没有任何性能或面积优势，最终综合出的电路拓扑完全相同；而在多处反复编写 `for` 循环，只会带来可读性的灾难。
 
 ```systemverilog
+// 反模式：将 `for` 循环散落在各个 `always` 块中
 // DON'T do this
-logic [KN-1:0][W1-1:0] sig1;
-logic [KN-1:0][W2-1:0] sig2;
+logic       [KN-1:0][W1-1:0] sig1;
+my_struct_t [KN-1:0]         state;
 
 always_ff @(posedge clk) begin
     for (int k = 0; k < KN; k++) begin
-        // sig1[k] ...
+        sig1[k] ...
     end
 end
 
 always_comb begin
     for (int k = 0; k < KN; k++) begin
-        // sig2[k] ...
+        if (state[k].last)
+            ...
     end
 end
 ```
 
-在 HDL 中，这种写法没有任何性能或面积优势，最终综合出的电路拓扑完全相同；而在多处反复编写 `for` 循环，只会带来可读性的灾难。
+硬件是空间并行（Spatial Parallelism）的。按通道/单元把信号与逻辑包在一起（Array of Structs，AoS / Lane-based）才是正确的模式。
 
 正模式：强调逻辑内聚，在子模块（submodule）或 `generate` 块中完成内聚的功能：
 
 ```systemverilog
-type1_t [KN-1:0] sig1; // 需要对外暴露的信号
+my_struct_t [KN-1:0] state;  // 外部暴露信号
 
 for (genvar k = 0; k < KN; k++) begin : g_blk1
-    type2_t sig2; // 内部局部信号，无需暴露
+    
+    type1_t sig1; // 内部局部信号，无需暴露
+    my_struct_t this_state;
 
+    assign this_state = state[k];
+    
     always_ff @(posedge clk) begin
-        // sig1[k] ...
+        sig1 ...
     end
 
     always_comb begin
-        // sig2 ...
+        if (this_state.last)
+            ...
     end
 end
 ```
@@ -118,15 +125,38 @@ HDL 有其自身的可读性评判标准。一些在 Verilog 时代就被反复�
 
 SystemVerilog 新语法下的新规范：
 
-```systemverilog
-a = b[c[d]][e][f[g]];  // 🙅‍♂️ 不要写这种 [] 嵌套地狱
-```
+- 不要写出深嵌套索引：
+  ```systemverilog
+  always_ff @(posedge clk)
+      a <= b[c[d]][e]; // 🙅‍♂️ 不要写这种 [] 嵌套地狱
+
+  assign xxx_index = c[d]; // 无硬件代价，起一个自文档化的信号名
+  ...
+  ```
+- 在 `generate for` 中先做预处理，避免满屏 `[]`：
+  ```systemverilog
+  for (genvar i = 0; i < NUM; i++) begin : G_BLK
+      // 提前提取干净的本地参数
+      localparam int BUS_ID = ID_TABLE[i];
+
+      // 多声明这类中间信号，提高可读性
+      // 在 HDL 中，多一次 assign 没有硬件代价
+      my_struct_t this_state;
+      assign this_state = state[i];
+
+      // 干净的引用
+      assign tran_valid = this_state.valid;
+      assign tran_is_wr = this_state.is_write;
+      ...
+  end
+  ```
 
 ### 1.4.1 短小精悍的模块
 
 在 Verilog 时代，受限于语法能力，很难写出既短小精悍又兼具高可读性的代码——如果模块拆分得太细，代码中就会充斥着大量的端口声明与连线。
 
-到了 SystemVerilog 时代，`package`、`struct`、`interface` 等特性的补齐，使模块的集成与互连变得更加轻松，代码的信息密度也显著提升。此时就应当重视控制模块规模。原则很简单——控制代码行数的目的是提升可读性，而非教条式的硬性指标：
+到了 SystemVerilog 时代，`package`、`struct`、`interface` 等特性的补齐，使模块的集成与互连变得更加轻松，代码的信息密度也显著提升。
+此时就应当重视控制模块规模。原则很简单——控制代码行数的目的是提升可读性，而非教条式的硬性指标：
 
 - 单个子模块的逻辑行数不宜过大，应及时拆分子模块和函数。
 - 同一逻辑若存在多种写法，应优先选择简洁直观的表达，避免在一行内堆砌过多逻辑。
@@ -141,7 +171,7 @@ SystemVerilog 在验证代码中会大量使用 `for` 循环；但在编写可�
   - 逻辑重复次数较大，手动展开会严重影响可读性。
 - 单个 `always` 块难以承载复杂的重复电路。重复电路往往由大量信号声明、触发器和组合逻辑共同构成，此时应使用 `generate for`，而不是在 `always` 块中硬写 `for`。
 - SystemVerilog 更强大的位运算以及向量/流操作符，进一步降低了简单逻辑使用 `for` 的必要性。
-- 电路中大量复用的基础单元（cell）通常存在专用的电路级优化，一般应调用标准 RTL 库（如 DesignWare、ChipWare 等）或直接使用宏单元（mega cell）。
+- 电路中大量复用的基础单元（cell）通常存在专用的电路级优化，一般应调用标准 RTL 库（如 DesignWare、ChipWare 等）或直接使用宏单元（macro cell）。
 - 在硬件描述语言中滥用 `for` 不仅会降低可读性，还会给后端流程带来额外负担。
 
 遇到重复逻辑时，可按以下原则判断是否使用 `for`：
@@ -222,7 +252,7 @@ endmodule
 - **`logic` 类型**：所有标准信号一律使用 `logic`。仅在遇到三态总线或多驱动信号时，才少量使用 `wire`。禁止使用 `reg`。
 - **过程块**：使用 `always_comb`、`always_ff` 和 `always_latch`。
 
-配合 `typedef` 关键字和 `type` 参数，坚持“先定义、再声明”，能有效提高代码可读性。
+配合 `typedef` 关键字和类型参数（`type` parameter），坚持“先定义、再声明”，能有效提高代码可读性。
 
 #### 2.2.1 静态类型转换
 
@@ -321,22 +351,44 @@ assign wdata[i*8+:8] = 0;
 logic [WB-1:0][7:0] wdata;
 ```
 
-在大部分仿真器中，波形导出功能默认**不会记录 unpacked array** 的波形。这在设计上是合理的——RAM 通常使用 unpacked array 声明，记录它们会大幅拖慢仿真速度并占用大量磁盘空间；且 RAM 内部没有组合逻辑，写入后其值不会自发变化，默认不记录并无不妥。在 SystemVerilog 中，你依然应当使用 unpacked array 来描述 RAM。但在传统 Verilog 时代，只要使用数组就会被这条规则波及，即便你写的根本不是 RAM。在 SystemVerilog 中，如果你希望数组信号被默认记录到波形中，应当使用 `packed array`：
+在大部分仿真器中，波形导出功能默认**不会记录 unpacked array（在 EDA 工具中常称为 MDA，多维数组）**的波形。这在设计上是合理的——RAM 通常使用 unpacked array 声明，记录它们会大幅拖慢仿真速度并占用大量磁盘空间；且 RAM 本质上是纯存储阵列，写入后其值不会自发变化，默认不记录并无不妥。在 SystemVerilog 中，你依然应当使用 unpacked array 来描述 RAM。但在传统 Verilog 时代，只要使用数组就会被这条规则波及，即便你写的根本不是 RAM。在 SystemVerilog 中，如果你希望数组信号被默认记录到波形中，应当使用 `packed array`：
 
 ```systemverilog
 my_state_t [MAX_BANK-1:0][NUM_PER_BANK-1:0] state; // 会被默认记录，并在波形浏览器中正确展开
 ```
+
+#### 2.3.3 无用的 `packed union`
+
+SystemVerilog 语法要求 `packed union` 的所有成员必须具有完全相同的位宽，这使得它的适用场景极其有限；若为此手动填充 dummy bits，更是本末倒置。
+此外，在 HDL 中，`assign a = b;` 综合后是**零硬件代价**的（仅代表连线重命名或视图映射）。因此 `packed union` 在可综合 RTL 中几乎没有存在意义，**不要**使用它。
+需要以不同视图解析同一份数据时，应当这样写：
+
+```systemverilog
+// 正确的“联合体”替代写法
+logic [15:0][7:0] the_word;
+data_s the_word_as_data;
+cmd_s  the_word_as_cmd;
+
+assign the_word_as_data = data_s'(the_word);
+assign the_word_as_cmd  = cmd_s'(the_word);
+
+always_comb begin
+    wstrb = the_word_as_data.strb;
+    addr  = the_word_as_cmd.addr;
+end
+```
+
 ### 2.4 包管理与参数化
 
 包（`package`）是共享类型、常量和函数的“单一事实来源”，对综合器的 elaboration（细化）阶段非常友好。
 
 - **集中计算参数**：在包内集中计算跨模块共享的位宽和深度，无论是直接表达式计算还是使用静态 `function`，都是非常好的做法。
-  - _端口宽度管理_：当子模块不需要全局参数覆盖时，考虑在包中定义与端口相关的位宽。
+  - _端口宽度管理_：当子模块不需要全局参数重载时，考虑在包中定义与端口相关的位宽。
   - _包导入（头文件式导入）_：`package` 的 `import` 可以直接放在模块头部，而不必放在模块体内。
     例如：`module my_module import my_pkg::*; ( input my_struct_t data_in );`
 - **分层设计**：避免将原始配置与派生逻辑混杂在一起。将项目级静态常量放在**配置包（Config Package）**中，将派生的位宽、类型和函数放在**派生包（Derived Package）**中（后者 `import` 或 `export` 前者）。
 - **数据抽象**：封装逻辑的一个巧妙方法是在同一个包内将 `typedef struct packed` 与可综合的 `function` 配对使用，实现类似“方法”的轻量级封装。
-- **覆盖策略**：由于包内容在编译期静态固定、无法被外部重载：
+- **重载策略**：由于包内容在编译期静态固定、无法被外部重载：
   - _大型 SoC_：考虑使用外部脚本和配置文件来生成 SystemVerilog 代码。
   - _原生语法_：使用“结构体类型参数化”进行结构化模块配置（`parameter my_pkg::cfg_t CFG = my_pkg::DEFAULT_CFG`）。
 - **例外**：在以下场景中，`package` 存在局限性：
@@ -352,7 +404,7 @@ my_state_t [MAX_BANK-1:0][NUM_PER_BANK-1:0] state; // 会被默认记录，并�
 - **无逻辑接口**：接口应专注于线束捆绑与协议定义，避免在 `interface` 内放置复杂的组合控制逻辑（并发断言语句是允许的）。
 - **例外**：`interface` 也有其适用边界：
   - _无法直接与非 interface 信号对接_：因此**非标准**总线的 `interface` 绝不应出现在交付模块的顶层（top）端口上，否则只会徒增集成负担。
-  - _不利于硬核化（harden core）_：`interface` 综合展开后信号名会发生变化。如果它出现在硬核（hard macro）IP 的顶层端口，会给后端物理实现带来麻烦。若确有此需求，必须额外提供一层 wrapper 模块，将顶层接口转为扁平（flattened）端口。
+  - _不利于硬核化（hard macro）_：`interface` 综合展开后信号名会发生变化。如果它出现在硬核（hard macro）IP 的顶层端口，会给后端物理实现带来麻烦。若确有此需求，必须额外提供一层 wrapper 模块，将顶层接口转为扁平（flattened）端口。
 
 - **禁止从接口实例提取参数用于可综合代码**：在 `interface` *内部*定义和使用 `parameter` 是完全合法的；但**严禁在外部可综合逻辑中从接口实例提取参数**。这种写法在部分综合工具中兼容性极差，且极易因与编译器的 elaboration 顺序冲突而引发严重 bug。
 
@@ -399,6 +451,31 @@ my_state_t [MAX_BANK-1:0][NUM_PER_BANK-1:0] state; // 会被默认记录，并�
 - 直接使用 `for (genvar i = 0; ...)`，无需单独预先声明 `genvar`。
 - 在状态机开发中，使用 `state inside {ST_IDLE, ST_RUN}` 是表达多状态判断的优雅方式。
 - 使用 `signal ==? 3'b1??` 可以优雅地匹配无关位（don't-care bit）。
+- **`case` 的高级匹配技巧**：技巧本身并非 SystemVerilog 的新特性，但结合 `inside` 与反向 `case (1'b1)`，可以写出比深层 `if` 嵌套清晰得多的分支逻辑：
+
+  ```systemverilog
+  logic cond1, cond2;
+  logic [7:0] cond3;
+
+  // 正向匹配：每个分支的条件一目了然，替代深层嵌套
+  always_comb begin
+      case ({ cond1, cond2, cond3 }) inside
+          { 2'b00, 8'h?? } : out1 = 1'b1; // 注释：解释分支意义
+          { 2'b1?, 8'h00 } : out1 = 1'b0;
+          default          : out1 = 1'b0;
+      endcase
+  end
+
+  // 反向匹配：适合优先级译码电路
+  always_ff @(posedge clk) begin
+      priority case (1'b1)
+          cond1          : out2 <= 1'b1;
+          cond2          : out2 <= 1'b0;
+          cond3 == 8'h00 : out2 <= 1'b0;
+          default        : begin end // 避免触发 Lint 假阳性警告的权宜写法，仅限于 always_ff
+      endcase
+  end
+  ```
 
 ### 2.7 参数化语法
 
@@ -409,7 +486,7 @@ my_state_t [MAX_BANK-1:0][NUM_PER_BANK-1:0] state; // 会被默认记录，并�
 Verilog 早已支持使用 `parameter` 关键字为模块添加编译期参数，SystemVerilog 则进一步扩展了参数类型，使其表现力更加强大。
 在硬件开发中，如果希望同一份代码以不同参数在设计中多次例化，最常用的方式就是 `parameter`。它非常适合用来调整位宽和深度，也能配合 `generate if/case` 实现编译期分支。
 
-在编译阶段，综合器会先将 `parameter`、`localparam`、`type` 等全部求解完毕，从而生成多个不同配置的模块实例。
+在细化（elaboration）阶段，综合器会先将 `parameter`、`localparam`、`type` 等全部求解完毕，从而生成多个不同配置的模块实例。
 
 **宏定义**
 
@@ -507,7 +584,7 @@ Verilog 继承了 C 语言的宏定义（`` `define ``）。由于宏定义是�
   - _允许的例外 2_：大规模、不规则的重复代码生成，且必须在模块末尾使用 `` `undef `` 进行清理。
 - **枚举值**：同样使用全大写加下划线，且同一枚举内的枚举值必须使用相同前缀（状态机默认使用 `ST_`）。
 
-### 3.4 信号例化
+### 3.4 信号命名
 
 始终牢记核心原则：信号命名应反映其逻辑语义，而不是试图决定硬件实现方式；避免因过程块的重构而反向修改信号命名。
 
@@ -526,7 +603,7 @@ Verilog 继承了 C 语言的宏定义（`` `define ``）。由于宏定义是�
 - **避免 IO 后缀**：避免为模块端口添加 `_i` 和 `_o` 后缀，这种做法与层次一致性原则相冲突。
 - **避免 `_d` / `_q` / `_reg`**：避免机械地为信号添加 `_d` 和 `_q` 后缀，信号声明不应绑定物理实现。禁止使用 `_reg` 后缀，以免与后端流程发生冲突。
 
-### 3.5 块例化
+### 3.5 例化命名
 
 - 模块例化名应使用 `U_`、`u_`、`i_` 或 `inst_` 前缀。
 - `generate` 块标签名应使用 `G_`、`g_` 或 `gen_` 前缀。
@@ -570,7 +647,7 @@ Verilog 继承了 C 语言的宏定义（`` `define ``）。由于宏定义是�
 跨时钟域（CDC）需要专门的异步采样电路。在零延迟 RTL 仿真中，异步采样总是表现得像理想状态。发现 CDC 隐患主要依赖：
 
 1. 形式验证（部分 Lint 工具也能直接检查 CDC 电路结构）。
-2. 在仿真中注入亚稳态/错误采样。
+2. 在仿真中进行亚稳态注入（metastability injection）。
 
 同时，CDC 在后端物理实现流程中还有以下特殊要求：
 
@@ -578,13 +655,13 @@ Verilog 继承了 C 语言的宏定义（`` `define ``）。由于宏定义是�
 2. 检查并确认相关时序约束已正确添加。
 3. 其他必要的人工物理约束与干预。
 
-因此，严禁“在业务代码中直接手写 CDC 电路”。CDC 电路应统一例化成熟 CDC 库中的标准模块，以利用其规范的电路结构与错误采样注入能力；若条件所限无法提供此类库，至少应将异步采样逻辑独立封装成单独的模块。
+因此，严禁“在业务代码中直接手写 CDC 电路”。CDC 电路应统一例化成熟 CDC 库中的标准模块，以利用其规范的电路结构与亚稳态注入能力；若条件所限无法提供此类库，至少应将异步采样逻辑独立封装成单独的模块。
 
 ## 6. ASIC PPA 优化
 
 针对 ASIC 设计，以下许多最佳实践可能与早期 FPGA 的经验建议存在显著差异：
 
-- **异步复位**：默认使用异步复位（`or negedge rst_n`）。这不仅显著降低了 ASIC 后端物理设计的难度并节省面积，在现代 FPGA 设计中也同样受到推荐（异步复位更易于设置 false path，且可避免消耗全局时钟缓冲等专用资源）。
+- **异步复位**：ASIC 中默认使用异步复位（`or negedge rst_n`）。这不仅能直接复用带异步复位端的标准单元触发器、省去同步复位在 D 端引入的额外 MUX 面积，也能显著降低后端物理设计与复位树时序收敛的难度。
 - **无需复位**：像 `data` 或 `payload` 这类由 `valid` 等控制标志限定有效性的数据信号，通常**不需要复位**，这样可以显著节省 ASIC 面积与布线资源。RAM 内部的存储单元通常也不需要复位。
 - **扇出控制**：在大型模块设计中，避免创建直接驱动所有寄存器的“超级控制信号”（如全局软复位或全局使能开关），过大的扇出会导致严重的布线拥塞。
   - 推荐做法一：通过少量本地寄存器，利用全局信号生成局部次级控制信号。

@@ -21,7 +21,7 @@ Take a top-down approach before writing the core logic:
 2. **Prototype the top module** to establish its architectural boundaries.
 3. **Develop and test in parallel**:
    1. **Fill in the logic** (control, datapath, state machine).
-   2. **Write concurrent `assert` statements**.
+   2. **Write concurrent assertions (`assert property`)**.
    3. **Smoke testing**: rapidly build a lightweight test environment for submodules, typically using a simple testbench.
 4. **Integration testing**: perform thorough verification using modern verification methodologies such as UVM or cocotb.
 
@@ -60,55 +60,61 @@ synthesizable RTL development does not treat these as dogmatic taboos; everythin
 
 Unlike software languages, an HDL is expanded/unrolled into a deterministic circuit at synthesis time. Parameterization has always had two approaches:
 
-- **Additive**: use syntax that makes the code unroll at synthesis time. HDL `for` loops are heavily restricted; they must be statically fully unrollable before runtime.
-- **Subtractive**: describe the full circuit directly for the maximum case, and let the synthesizer trim it during logic optimization by tying some inputs to constants and discarding some outputs.
+- **Additive**: generative expansion. Use syntax that makes the code unroll at synthesis time. HDL `for` loops are heavily restricted; they must be statically fully unrollable before runtime.
+- **Subtractive**: pruning. Describe the full circuit directly for the maximum case, and let the synthesizer trim redundant logic during optimization by tying some inputs to constants and discarding some outputs.
 
 Neither approach is inherently superior; they are often used together, with the goal of parameterizing with **the best readability**.
 
 For more detailed parameterization syntax, see Section 2.7.
 
-### 1.3.3 Emphasize Cohesion
+### 1.3.3 Strong Cohesion
 
-A common mistake is to carry software habits into hardware by trying to "process one array at a time".
-In software development this has real performance value — it improves cache-line hit rates and aids compiler optimization.
-
-Anti-pattern: scattering `for` loops across separate `always` blocks. **Do not do this**:
+A common anti-pattern is carrying software habits into hardware by trying to "process one array at a time" (Struct of Arrays, SoA).
+In software development this has real performance value — it improves cache-line hit rates and aids vectorization.
+In an HDL, however, this is an anti-pattern. Its only benefit is making software simulation slightly faster — which is practically meaningless.
+In an HDL, this pattern offers zero PPA advantage and yields the exact same synthesized circuit topology; scattering `for` loops across multiple places only turns readability into a disaster.
 
 ```systemverilog
+// Anti-pattern: scattering `for` loops across separate `always` blocks
 // DON'T do this
-logic [KN-1:0][W1-1:0] sig1;
-logic [KN-1:0][W2-1:0] sig2;
+logic       [KN-1:0][W1-1:0] sig1;
+my_struct_t [KN-1:0]         state;
 
 always_ff @(posedge clk) begin
     for (int k = 0; k < KN; k++) begin
-        // sig1[k] ...
+        sig1[k] ...
     end
 end
 
 always_comb begin
     for (int k = 0; k < KN; k++) begin
-        // sig2[k] ...
+        if (state[k].last)
+            ...
     end
 end
 ```
 
-But in an HDL this achieves nothing — the resulting circuit topology is exactly the same.
-Writing `for` over and over in many different places ultimately becomes a readability disaster.
+Hardware is spatially parallel. Bundling signals and logic together per channel or unit (Array of Structs, AoS / lane-based encapsulation) is the right pattern.
 
 Correct pattern: emphasize logical cohesion by completing cohesive functionality inside a submodule or a `generate` block:
 
 ```systemverilog
-type1_t [KN-1:0] sig1; // needs to be exposed
+my_struct_t [KN-1:0] state; // Exposed external signal
 
 for (genvar k = 0; k < KN; k++) begin : g_blk1
-    type2_t sig2; // does not need to be exposed
+
+    type1_t sig1; // Internal local signal, no need to expose
+    my_struct_t this_state;
+
+    assign this_state = state[k];
 
     always_ff @(posedge clk) begin
-        // sig1[k] ...
+        sig1 ...
     end
 
     always_comb begin
-        // sig2 ...
+        if (this_state.last)
+            ...
     end
 end
 ```
@@ -124,9 +130,31 @@ HDLs have their own criteria for readability. Several disciplines emphasized sin
 
 New rules under modern SystemVerilog syntax:
 
-```systemverilog
-a = b[c[d]][e][f[g]];  // 🙅‍♂️ Do not write [] nesting hell like this
-```
+- Do not write deeply nested indexing:
+  ```systemverilog
+  always_ff @(posedge clk)
+      a <= b[c[d]][e]; // 🙅‍♂️ Do not write [] nesting hell like this
+
+  assign xxx_index = c[d]; // Zero hardware cost; give it a self-documenting signal name
+  ...
+  ```
+- Preprocess inside `generate for` to avoid `[]` clutter across the block:
+  ```systemverilog
+  for (genvar i = 0; i < NUM; i++) begin : G_BLK
+      // Extract clean local parameters up front
+      localparam int BUS_ID = ID_TABLE[i];
+
+      // Declare intermediate signals like this to improve readability
+      // In an HDL, an extra assign has zero hardware cost
+      my_struct_t this_state;
+      assign this_state = state[i];
+
+      // Clean references
+      assign tran_valid = this_state.valid;
+      assign tran_is_wr = this_state.is_write;
+      ...
+  end
+  ```
 
 ### 1.4.1 Concise, Compact Modules
 
@@ -150,7 +178,7 @@ and rarely use a procedural `for` directly inside an `always` block.
 - Logic inside a single `always` block can rarely express a complex circuit. Repeated hardware structures typically consist of numerous signal declarations, flip-flops, and combinational logic together.
   In such cases, `generate for` should be used instead of a `for` loop directly inside an `always` block.
 - Stronger bitwise, vector, and streaming operations in SV reduce the need to use `for` for simple logic.
-- Heavily replicated cells in a circuit usually require dedicated circuit optimizations — typically by instantiating standard RTL library components (such as DesignWare or ChipWare) or using mega cells directly.
+- Heavily replicated cells in a circuit usually require dedicated circuit optimizations — typically by instantiating standard RTL library components (such as DesignWare or ChipWare) or using macro cells directly.
 - Abusing `for` in an HDL degrades readability and creates extra difficulties for the back-end flow.
 
 When encountering repetitive logic, decide whether to use `for` according to these rules:
@@ -334,10 +362,31 @@ Use `packed array` to write reliable, readable code:
 logic [WB-1:0][7:0] wdata;
 ```
 
-In most simulators, waveform dumping **does not capture unpacked arrays** by default. This makes sense because RAMs are typically declared as unpacked arrays: dumping them slows down simulation and consumes huge amounts of disk space, and since RAMs contain no combinational logic and their contents do not change spontaneously after being written, omitting them by default is reasonable. In SystemVerilog, you should still use unpacked arrays to model RAMs. However, in the Verilog era, any array was caught by this rule even when it was not a RAM at all. In SystemVerilog, if you want an array signal to be captured in waveforms by default, use a `packed array`:
+In most simulators, waveform dumping **does not capture unpacked arrays (often referred to as MDAs, multi-dimensional arrays, in EDA tools)** by default. This makes sense because RAMs are typically declared as unpacked arrays: dumping them slows down simulation and consumes huge amounts of disk space, and since a RAM is fundamentally a pure storage array whose contents do not change spontaneously after being written, omitting them by default is reasonable. In SystemVerilog, you should still use unpacked arrays to model RAMs. However, in the Verilog era, any array was caught by this rule even when it was not a RAM at all. In SystemVerilog, if you want an array signal to be captured in waveforms by default, use a `packed array`:
 
 ```systemverilog
 my_state_t [MAX_BANK-1:0][NUM_PER_BANK-1:0] state; // Captured by default and properly expanded in the waveform viewer
+```
+
+#### 2.3.3 Useless `packed union`
+
+SystemVerilog syntax requires every member of a `packed union` to have the exact same bit width, which makes it rarely usable; manually padding dummy bits just to satisfy this rule defeats the purpose.
+Furthermore, in an HDL, `assign a = b;` has **zero hardware cost** after synthesis (it is simply wire aliasing or a view mapping). Consequently, `packed union` has no real reason to exist in synthesizable RTL — **do not** use it.
+When you need to interpret the same data through different views, write it like this instead:
+
+```systemverilog
+// The right way to express a union-like view
+logic [15:0][7:0] the_word;
+data_s the_word_as_data;
+cmd_s  the_word_as_cmd;
+
+assign the_word_as_data = data_s'(the_word);
+assign the_word_as_cmd  = cmd_s'(the_word);
+
+always_comb begin
+    wstrb = the_word_as_data.strb;
+    addr  = the_word_as_cmd.addr;
+end
 ```
 
 ### 2.4 Package Management and Parameterization
@@ -368,7 +417,7 @@ Packages are the "single source of truth" for shared types, constants, and logic
 - **Logic-free interfaces**: interfaces should focus on wire bundles and protocol definitions. Avoid placing complex combinational control logic inside an `interface` (concurrent assertion statements are allowed).
 - **Exceptions**: `interface`s have their limitations:
   - _As a port, cannot connect directly to non-interface signals_: this means **non-standard** bus `interface`s should never appear on the top-level ports of a deliverable module; otherwise they only add integration burden with no benefit.
-  - _Not convenient for hardening into a hard core_: after an `interface` is expanded, signal names change. If it appears at the top level of an IP intended to be hardened as a hard macro, it will cause trouble for the back-end flow.
+  - _Not convenient for hardening into a hard macro_: after an `interface` is expanded, signal names change. If it appears at the top level of an IP intended to be hardened as a hard macro, it will cause trouble for the back-end flow.
     If this is truly needed, a wrapper module must be provided to convert its top-level interface into a flattened port style.
 
 - **No extracting parameters from interface instances for synthesizable code**: defining and using `parameter`s _inside_ an `interface` is completely legal.
@@ -419,6 +468,31 @@ Packages are the "single source of truth" for shared types, constants, and logic
 - Use `for (genvar i = 0; ...)` instead of declaring a `genvar` separately.
 - In state machine development, constructs like `state inside {ST_IDLE, ST_RUN}` are an elegant way to express outputs.
 - `signal ==? 3'b1??` elegantly implements don't-care bits.
+- **Advanced `case` matching techniques**: while technique itself is not new, combining `case ... inside` with reverse `case (1'b1)` produces far more readable branching logic than deeply nested `if` statements:
+
+  ```systemverilog
+  logic cond1, cond2;
+  logic [7:0] cond3;
+
+  // Forward matching: each branch condition is crystal clear, replacing deep nesting
+  always_comb begin
+      case ({ cond1, cond2, cond3 }) inside
+          { 2'b00, 8'h?? } : out1 = 1'b1; // Comment explaining the branch intent
+          { 2'b1?, 8'h00 } : out1 = 1'b0;
+          default          : out1 = 1'b0;
+      endcase
+  end
+
+  // Reverse matching: ideal for priority-encoded logic
+  always_ff @(posedge clk) begin
+      priority case (1'b1)
+          cond1          : out2 <= 1'b1;
+          cond2          : out2 <= 1'b0;
+          cond3 == 8'h00 : out2 <= 1'b0;
+          default        : begin end // Practical workaround to silence lint noise, for always_ff only
+      endcase
+  end
+  ```
 
 ### 2.7 Parameterization Syntax
 
@@ -430,7 +504,7 @@ Verilog already supports the `parameter` keyword for adding parameters to a modu
 In hardware development, if you want the same source code to be instantiated multiple times with different parameters in a design, using `parameter` is the most common approach.
 It works very well for changing widths and depths, and can also be combined with `generate if/case` to implement compile-time branches.
 
-During compilation, the synthesizer first resolves all `parameter` / `localparam` / `type` values, then produces multiple versions of the module code.
+During elaboration, the synthesizer first resolves all `parameter` / `localparam` / `type` values, then produces multiple versions of the module code.
 
 **Macros**
 
@@ -591,7 +665,7 @@ Beware of simulation/synthesis mismatches caused by control signals entering the
 Clock domain crossing (CDC) requires asynchronous sampling circuits. In zero-delay RTL simulation, asynchronous sampling always appears ideal. Detecting CDC bugs relies on:
 
 1. Formal verification. Some lint tools can check the CDC circuit architecture directly.
-2. Injecting sampling faults in simulation.
+2. Metastability injection in simulation.
 
 At the same time, CDC imposes additional requirements in the back-end flow:
 
@@ -599,13 +673,13 @@ At the same time, CDC imposes additional requirements in the back-end flow:
 2. Check that the constraints are correctly added.
 3. Other manual intervention.
 
-The latter means that "hand-writing CDC circuits inline in the code" is prohibited. CDC circuits should instantiate modules from a mature CDC library, leveraging their standard structures and fault-injection sampling capabilities. If no such CDC library is available, at minimum the asynchronous sampling should be written as a standalone module.
+The latter means that "hand-writing CDC circuits inline in the code" is prohibited. CDC circuits should instantiate modules from a mature CDC library, leveraging their standard structures and metastability-injection capabilities. If no such CDC library is available, at minimum the asynchronous sampling should be written as a standalone module.
 
 ## 6. ASIC PPA Optimization
 
 For ASIC design, many of these best practices may differ significantly from earlier FPGA-oriented advice.
 
-- **Asynchronous reset**: use asynchronous reset by default (`or negedge rst_n`). This not only significantly reduces the difficulty of ASIC back-end physical design and saves area, it is also strongly recommended in modern FPGA designs (asynchronous resets make false-path constraints easier to set and avoid consuming dedicated resources such as global clock buffers (GBUF)).
+- **Asynchronous reset**: use asynchronous reset by default in ASICs (`or negedge rst_n`). This allows direct use of standard-cell flip-flops with asynchronous reset pins (avoiding the extra D-input MUX area of synchronous resets) and significantly eases back-end physical design and reset-tree timing closure.
 - **No reset needed**: data signals whose validity is qualified by a control flag such as `valid` (e.g., `data` or `payload`) usually **do not need a reset**, which saves significant ASIC area and routing resources. Registers inside RAMs are also typically not reset.
 - **Fan-out**: in large module designs, avoid creating super control signals (such as soft resets/enables) that directly drive all registers, because such enormous fan-out causes routing congestion.
   - The correct approach is to generate local, secondary control signals from these global signals through a small number of local registers.
