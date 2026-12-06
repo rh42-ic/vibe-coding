@@ -288,39 +288,57 @@ Modern SystemVerilog encourages the use of structured types for data manipulatio
 - **Bit equivalence**: packed types are physically equivalent to flat bit vectors. Direct assignment (`array_a = vector_b`) or interface connection works directly.
 - **Natural indexing**: avoid manually computing bit offsets (e.g., `data[i*WIDTH +: WIDTH]`). Index elements of packed arrays or structs directly.
 
-  ```verilog
-  // Legacy Verilog pattern (discouraged)
-  assign payload = { awid, awaddr };
-  assign mask    = { 8'hff, 32'h0000_0000 };
-  assign bid     = payload[39:32];
-  assign wdata[i*8+:8] = 0;
-  ```
+#### 2.3.1 `packed struct`
+
+```verilog
+// Legacy Verilog pattern (discouraged)
+assign payload = { awid, awaddr };
+assign mask    = { 8'hff, 32'h0000_0000 };
+assign bid     = payload[39:32];
+```
 
 Use `packed struct` to write reliable, readable code:
 
-  ```systemverilog
-  // Define the structure first
-  typedef struct packed {
-      logic [ID_WIDTH  -1:0] id;
-      logic [ADDR_WIDTH-1:0] addr;
-  } payload_s;
+```systemverilog
+// Define the structure first
+typedef struct packed {
+    logic [ID_WIDTH  -1:0] id;
+    logic [ADDR_WIDTH-1:0] addr;
+} payload_s;
 
-  // Declare signals
-  payload_s payload, mask;
+// Declare signals
+payload_s payload, mask;
 
-  // Let the compiler compute offsets and let lint check bit widths
-  assign payload.id   = awid;
-  assign payload.addr = awaddr;
-  assign mask.id      = '1;
-  assign mask.addr    = '0;
-  assign bid          = payload.id;
+// Let the compiler compute offsets and let lint check bit widths
+assign payload.id   = awid;
+assign payload.addr = awaddr;
+assign mask.id      = '1;
+assign mask.addr    = '0;
+assign bid          = payload.id;
 
-  // A packed struct can be used directly just like a vector, fully legal
-  assign masked_load = payload & mask;
+// A packed struct can be used directly just like a vector, fully legal
+assign masked_load = payload & mask;
+```
 
-  // Cleaner multidimensional array indexing; stop writing [i*8+:8]
-  logic [WB-1:0][7:0] wdata;
-  ```
+#### 2.3.2 `packed array`
+
+```verilog
+// Legacy Verilog pattern (discouraged)
+assign wdata[i*8+:8] = 0;
+```
+
+Use `packed array` to write reliable, readable code:
+
+```systemverilog
+// Cleaner multidimensional array indexing; stop writing [i*8+:8]
+logic [WB-1:0][7:0] wdata;
+```
+
+In most simulators, waveform dumping **does not capture unpacked arrays** by default. This makes sense because RAMs are typically declared as unpacked arrays: dumping them slows down simulation and consumes huge amounts of disk space, and since RAMs contain no combinational logic and their contents do not change spontaneously after being written, omitting them by default is reasonable. In SystemVerilog, you should still use unpacked arrays to model RAMs. However, in the Verilog era, any array was caught by this rule even when it was not a RAM at all. In SystemVerilog, if you want an array signal to be captured in waveforms by default, use a `packed array`:
+
+```systemverilog
+my_state_t [MAX_BANK-1:0][NUM_PER_BANK-1:0] state; // Captured by default and properly expanded in the waveform viewer
+```
 
 ### 2.4 Package Management and Parameterization
 
@@ -349,7 +367,7 @@ Packages are the "single source of truth" for shared types, constants, and logic
 - **Internal communication**: for signal bundles shared globally between submodules, create dedicated internal `interface`s and distribute them via `modport`s. Avoid scattering loose wires at the top level.
 - **Logic-free interfaces**: interfaces should focus on wire bundles and protocol definitions. Avoid placing complex combinational control logic inside an `interface` (concurrent assertion statements are allowed).
 - **Exceptions**: `interface`s have their limitations:
-  - _As a port, cannot connect directly to non-interface signals_: this means non-standard bus `interface`s should never appear on the top-level ports of a deliverable module; otherwise they only add integration burden with no benefit.
+  - _As a port, cannot connect directly to non-interface signals_: this means **non-standard** bus `interface`s should never appear on the top-level ports of a deliverable module; otherwise they only add integration burden with no benefit.
   - _Not convenient for hardening into a hard core_: after an `interface` is expanded, signal names change. If it appears at the top level of an IP intended to be hardened as a hard macro, it will cause trouble for the back-end flow.
     If this is truly needed, a wrapper module must be provided to convert its top-level interface into a flattened port style.
 

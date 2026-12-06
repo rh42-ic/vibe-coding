@@ -275,40 +275,57 @@ assign cmp = num10 < d10b_t'(num8);
 - **位等价性**：打包类型与扁平位向量在物理上完全等价，可直接互相赋值（`array_a = vector_b`）或连接端口。
 - **自然索引**：避免手动计算位偏移（如 `data[i*WIDTH +: WIDTH]`），直接使用打包数组或结构体的字段名访问元素。
 
-  ```verilog
-  // 不推荐的传统写法
-  assign payload = { awid, awaddr };
-  assign mask    = { 8'hff, 32'h0000_0000 };
-  assign bid     = payload[39:32];
-  assign wdata[i*8+:8] = 0;
-  ```
+#### 2.3.1 `packed struct`
+
+```verilog
+// 不推荐的传统写法
+assign payload = { awid, awaddr };
+assign mask    = { 8'hff, 32'h0000_0000 };
+assign bid     = payload[39:32];
+```
 
 使用 `packed struct` 编写可靠且易读的代码：
 
-  ```systemverilog
-  // 先定义结构
-  typedef struct packed {
-      logic [ID_WIDTH  -1:0] id;
-      logic [ADDR_WIDTH-1:0] addr;
-  } payload_s;
+```systemverilog
+// 先定义结构
+typedef struct packed {
+    logic [ID_WIDTH  -1:0] id;
+    logic [ADDR_WIDTH-1:0] addr;
+} payload_s;
 
-  // 再声明变量
-  payload_s payload, mask;
+// 再声明变量
+payload_s payload, mask;
 
-  // 由编译器自动计算位偏移，并由 Lint 检查位宽
-  assign payload.id   = awid;
-  assign payload.addr = awaddr;
-  assign mask.id      = '1;
-  assign mask.addr    = '0;
-  assign bid          = payload.id;
+// 由编译器自动计算位偏移，并由 Lint 检查位宽
+assign payload.id   = awid;
+assign payload.addr = awaddr;
+assign mask.id      = '1;
+assign mask.addr    = '0;
+assign bid          = payload.id;
 
-  // packed struct 可直接当作位向量进行位运算，完全合规
-  assign masked_load = payload & mask;
+// packed struct 可直接当作位向量进行位运算，完全合规
+assign masked_load = payload & mask;
+```
 
-  // 更优雅的多维数组索引，告别 [i*8+:8]
-  logic [WB-1:0][7:0] wdata;
-  ```
+#### 2.3.2 `packed array`
 
+```verilog
+// 不推荐的传统写法
+assign wdata[i*8+:8] = 0;
+```
+
+使用 `packed array` 编写可靠且易读的代码：
+
+```systemverilog
+// 更优雅的多维数组索引，告别 [i*8+:8]
+logic [WB-1:0][7:0] wdata;
+```
+
+在大部分仿真器中，波形导出功能默认**不会记录 unpacked array** 的波形。这在设计上是合理的——RAM 通常使用 unpacked array 声明，记录它们会大幅拖慢仿真速度并占用大量磁盘空间；且 RAM 内部没有组合逻辑，写入后其值不会自发变化，默认不记录并无不妥。在 SystemVerilog 中，你依然应当使用 unpacked array 来描述 RAM。但在传统 Verilog 时代，只要使用数组就会被这条规则波及，即便你写的根本不是 RAM。在 SystemVerilog 中，如果你希望数组信号被默认记录到波形中，应当使用 `packed array`：
+
+```systemverilog
+my_state_t [MAX_BANK-1:0][NUM_PER_BANK-1:0] state; // 会被默认记录，并在波形浏览器中正确展开
+```
 ### 2.4 包管理与参数化
 
 包（`package`）是共享类型、常量和函数的“单一事实来源”，对综合器的 elaboration（细化）阶段非常友好。
