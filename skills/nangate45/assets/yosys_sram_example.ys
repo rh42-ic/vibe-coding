@@ -1,0 +1,21 @@
+# Verified yosys script: nangate45 stdcells + OpenRAM SRAM macro (2026-12-08).
+# Yosys scripts have no variable assignment — EDIT THE TWO PATHS BELOW directly.
+# Run:  yosys -s yosys_sram_example.ys
+#
+# Key points:
+#  - read_liberty -lib on the SRAM lib declares it as a blackbox; hierarchy -check passes
+#  - abc/dfflibmap get ONLY the stdcell lib (never map logic into the SRAM)
+#  - the SRAM behavioral .v model is NOT read here (it is for simulation only)
+#  - comments start with '#'; blank lines are ignored
+
+read_liberty -lib /path/to/OpenROAD-flow-scripts/flow/platforms/nangate45/lib/NangateOpenCellLibrary_typical.lib
+read_liberty -lib /path/to/out/sram_8x32_TT_1p1V_25C.lib
+read_verilog /path/to/sram_top_example.v
+hierarchy -check -top top
+synth -top top -flatten
+dfflibmap -liberty /path/to/OpenROAD-flow-scripts/flow/platforms/nangate45/lib/NangateOpenCellLibrary_typical.lib
+abc -liberty /path/to/OpenROAD-flow-scripts/flow/platforms/nangate45/lib/NangateOpenCellLibrary_typical.lib
+setundef -zero
+clean
+stat -liberty /path/to/OpenROAD-flow-scripts/flow/platforms/nangate45/lib/NangateOpenCellLibrary_typical.lib
+write_verilog -noattr top_netlist.v

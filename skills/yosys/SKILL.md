@@ -1,4 +1,5 @@
 ---
+
 name: yosys
 description: Set up Yosys RTL synthesis environments, run ASIC/generic/FPGA synthesis flows, generate and interpret synthesis reports (area, cell counts, latches, topological depth, check diagnostics), perform equivalence checking, and query the full Yosys 0.71 official documentation knowledge base. Make sure to use this skill whenever the user mentions Yosys, RTL synthesis, Liberty (.lib) mapping, ABC, dfflibmap, read_slang/read_verilog, .ys or Tcl synthesis scripts, gate-level netlist export, synthesis area/timing report analysis, equiv_* equivalence checking, or looking up Yosys commands and RTLIL internal cells.
 ---
@@ -11,21 +12,25 @@ description: Set up Yosys RTL synthesis environments, run ASIC/generic/FPGA synt
 
 ## Start here
 
-| 场景 | 直接执行 / 查阅 |
-|---|---|
-| 检查本机 Yosys 与库环境 | `python3 <skill>/scripts/check_env.py --lib <path.lib>` |
-| 搭建 ASIC 综合（`.ys` + Python/Make） | `python3 <skill>/scripts/scaffold.py asic-ys <dir>` |
-| 搭建 ASIC 综合（Tcl / `yosys -c`） | `python3 <skill>/scripts/scaffold.py asic-tcl <dir>` |
-| 搭建通用 SystemVerilog/Verilog 综合 | `python3 <skill>/scripts/scaffold.py generic-rtl <dir>` |
-| 搭建 RTL/网表等价性检查（`equiv_*`） | `python3 <skill>/scripts/scaffold.py equiv-check <dir>` |
-| 解析日志与 `stat.json` 生成诊断报告 | `python3 <skill>/scripts/parse_report.py --stat-json <stat.json> --log <synth.log>` |
-| 学习如何解读与排查综合报告 | 读 `references/report-guide.md` 与 `assets/asic-ys/sample_report/` |
-| 了解 ASIC 流程细节与 Tcl/路径坑点 | 读 `references/asic-synthesis-flow.md` |
-| 分级查阅 Yosys 710 页官方文档 | 从 Tier 1 入口 `references/docs/INDEX.md` 开始 |
+| 场景                                  | 直接执行 / 查阅                                                                     |
+| ------------------------------------- | ----------------------------------------------------------------------------------- |
+| 检查本机 Yosys 与库环境               | `python3 <skill>/scripts/check_env.py --lib <path.lib>`                             |
+| 搭建 ASIC 综合（`.ys` + Python/Make） | `python3 <skill>/scripts/scaffold.py asic-ys <dir>`                                 |
+| 搭建 ASIC 综合（Tcl / `yosys -c`）    | `python3 <skill>/scripts/scaffold.py asic-tcl <dir>`                                |
+| 搭建通用 SystemVerilog/Verilog 综合   | `python3 <skill>/scripts/scaffold.py generic-rtl <dir>`                             |
+| 搭建 RTL/网表等价性检查（`equiv_*`）  | `python3 <skill>/scripts/scaffold.py equiv-check <dir>`                             |
+| 解析日志与 `stat.json` 生成诊断报告   | `python3 <skill>/scripts/parse_report.py --stat-json <stat.json> --log <synth.log>` |
+| 学习如何解读与排查综合报告            | 读 `references/report-guide.md` 与 `assets/asic-ys/sample_report/`                  |
+| 了解 ASIC 流程细节与 Tcl/路径坑点     | 读 `references/asic-synthesis-flow.md`                                              |
+| 分级查阅 Yosys 710 页官方文档         | 从 Tier 1 入口 `references/docs/INDEX.md` 开始                                      |
 
 ---
 
 ## 5-Minute ASIC Synthesis Path
+
+> 还没有 nangate45 库文件？用 **nangate45 skill**（`skills/nangate45/`）：从
+> OpenROAD-flow-scripts 稀疏克隆获取 `NangateOpenCellLibrary_typical.lib` 等
+> 后端资源，并用 OpenRAM 生成 SRAM 宏单元——获取命令与 yosys 集成示例都在该 skill。
 
 ```bash
 # 1. 验证环境与 Liberty 库
@@ -69,6 +74,7 @@ write_json build/<top>_synth.json
 ```
 
 **关键易错点：**
+
 1. **`.ys` 不展开环境变量**（如 `$LIB`）：请使用 `run.py` / `Makefile` 渲染模板，或改用 `asic-tcl`。
 2. **Tcl (`yosys -c`) 非 ASCII 路径与 `proc` 冲突**：必须在 `.tcl` 首行写 `encoding system utf-8`（防止中文路径乱码），且必须写 **`yosys proc`**（`proc` 为 Tcl 内置关键字，`yosys -import` 不会覆盖它；同理注意 `cd`/`eval`/`exec`/`read`/`trace`）。
 3. **等价性检查含异步复位触发器**：在 `equiv_make` 之前务必对 gold 与 gate 都执行 `async2sync`（或 `clk2fflogic`），否则 `equiv_simple` 会因缺少异步 FF 的 SAT 模型报错。
@@ -96,7 +102,7 @@ write_json build/<top>_synth.json
 
 ## Tiered Knowledge Base (官方文档分级检索)
 
-官方 710 页手册（*YosysHQ Yosys 0.71-dev*）已全量转录并按三层结构索引在 `references/docs/`。**禁止一次性整文件读取大章节**，按以下三级路径按需精确查阅：
+官方 710 页手册（_YosysHQ Yosys 0.71-dev_）已全量转录并按三层结构索引在 `references/docs/`。**禁止一次性整文件读取大章节**，按以下三级路径按需精确查阅：
 
 1. **Tier 1 — 总索引**：先读 [`references/docs/INDEX.md`](references/docs/INDEX.md)，定位所属板块或任务路由表。
 2. **Tier 2 — 分类目录**：
@@ -109,17 +115,18 @@ write_json build/<top>_synth.json
 
 ## Templates (`assets/`) & Scripts (`scripts/`)
 
-| 资产 / 脚本 | 说明 |
-|---|---|
-| `assets/asic-ys/` | `.ys` 原生模板 + `acc_pipe.v` + `run.py`/`Makefile` + `sample_report/` |
-| `assets/asic-tcl/` | Tcl 流程模板（含 UTF-8 与 `yosys proc` 修复） |
-| `assets/generic-rtl/` | SystemVerilog (`read_slang`) + `synth` 无库通用综合模板 |
-| `assets/equiv-check/` | `equiv_make` / `async2sync` / `equiv_simple` / `equiv_status -assert` 模板 |
-| `scripts/check_env.py` | 环境与 Liberty 文件校验（支持 `--json`、`--strict`、`--lib`） |
-| `scripts/scaffold.py` | 一键复制工程模板到新目录（支持 `--list`、`--force`、`--lib`） |
-| `scripts/parse_report.py` | 解析 `stat.json` + `synth.log` 生成诊断摘要 |
+| 资产 / 脚本               | 说明                                                                       |
+| ------------------------- | -------------------------------------------------------------------------- |
+| `assets/asic-ys/`         | `.ys` 原生模板 + `acc_pipe.v` + `run.py`/`Makefile` + `sample_report/`     |
+| `assets/asic-tcl/`        | Tcl 流程模板（含 UTF-8 与 `yosys proc` 修复）                              |
+| `assets/generic-rtl/`     | SystemVerilog (`read_slang`) + `synth` 无库通用综合模板                    |
+| `assets/equiv-check/`     | `equiv_make` / `async2sync` / `equiv_simple` / `equiv_status -assert` 模板 |
+| `scripts/check_env.py`    | 环境与 Liberty 文件校验（支持 `--json`、`--strict`、`--lib`）              |
+| `scripts/scaffold.py`     | 一键复制工程模板到新目录（支持 `--list`、`--force`、`--lib`）              |
+| `scripts/parse_report.py` | 解析 `stat.json` + `synth.log` 生成诊断摘要                                |
 
 **Non-negotiable rules:**
+
 - 不要直接修改 `assets/` 内的模板，应使用 `scaffold.py` 复制后在目标工程目录运行与修改。
 - 不要仅看 `yosys` 返回码 0 就判定综合通过——必须检查 `check -mapped`、`stat` 中无意外 `$`/`$_` 单元与锁存器。
 - 汇报综合结果时，只引用真实运行产生的 `stat.txt`/`stat.json`/`synth.log` 中的数值，不估算或编造面积与门数。

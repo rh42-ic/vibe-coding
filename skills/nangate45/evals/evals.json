@@ -1,0 +1,23 @@
+{
+  "skill_name": "nangate45",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "I want to synthesize a small FSM with yosys targeting the open-source 45nm standard cells. I don't have any PDK files on this machine yet — set me up so that yosys can map to the nangate45 library.",
+      "expected_output": "Uses the sparse-clone recipe or scripts/get_nangate45.sh to fetch OpenROAD-flow-scripts platform assets, points at flow/platforms/nangate45/lib/NangateOpenCellLibrary_typical.lib, writes a yosys script using read_liberty -lib + dfflibmap/abc with that lib, and mentions DONT_USE_CELLS (TAPCELL_X1 FILLCELL_X1 AOI211_X1 OAI211_X1) / tie cells. No full ORFS install required.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "Generate a 64x16 single-port SRAM macro that works with the nangate45 flow and hook it into my yosys synthesis. This machine has no magic or ngspice, and nix isn't installed.",
+      "expected_output": "Clones OpenRAM, sets OPENRAM_HOME/OPENRAM_TECH, writes a freepdk45 config with use_nix=False and netlist_only=True (word_size 64, num_words 16), installs only numpy+scikit-learn, runs sram_compiler.py, explains per-corner .lib outputs and the clk0/csb0/web0/addr0/din0/dout0 port list, and shows the yosys read_liberty -lib blackbox integration without feeding the SRAM lib to abc.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "For my OpenROAD-flow-scripts run I need the SRAM from before as a hardened macro with LEF and GDS views so OpenROAD can place it and merge its layout into the final GDS.",
+      "expected_output": "Re-runs OpenRAM with netlist_only=False and check_lvsdrc=False (still no magic needed; pure-Python LEF/GDS), picks the TT_1p1V_25C Liberty to match the ORFS nangate45 1.1V rail, and wires ADDITIONAL_LEFS / ADDITIONAL_LIBS / ADDITIONAL_GDS into the design config.mk following the swerv_wrapper pattern. Notes no GDS_ALLOW_EMPTY is needed (unlike fakeram) and that pins are on metal4.",
+      "files": []
+    }
+  ]
+}
