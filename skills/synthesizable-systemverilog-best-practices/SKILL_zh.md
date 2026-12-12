@@ -72,18 +72,18 @@ description: "编写可综合、现代化且结构化的 SystemVerilog RTL 代�
 ```systemverilog
 // 反模式：将 `for` 循环散落在各个 `always` 块中
 // DON'T do this
-logic       [KN-1:0][W1-1:0] sig1;
-my_struct_t [KN-1:0]         state;
+logic      [NUM_CH-1:0][CNT_W-1:0] beat_cnt;
+ch_state_t [NUM_CH-1:0]            ch_state;
 
 always_ff @(posedge clk) begin
-    for (int k = 0; k < KN; k++) begin
-        sig1[k] ...
+    for (int k = 0; k < NUM_CH; k++) begin
+        beat_cnt[k] ...
     end
 end
 
 always_comb begin
-    for (int k = 0; k < KN; k++) begin
-        if (state[k].last)
+    for (int k = 0; k < NUM_CH; k++) begin
+        if (ch_state[k].last)
             ...
     end
 end
@@ -94,21 +94,21 @@ end
 正模式：强调逻辑内聚，在子模块（submodule）或 `generate` 块中完成内聚的功能：
 
 ```systemverilog
-my_struct_t [KN-1:0] state;  // 外部暴露信号
+ch_state_t [NUM_CH-1:0] ch_state; // 外部暴露信号
 
-for (genvar k = 0; k < KN; k++) begin : g_blk1
-    
-    type1_t sig1; // 内部局部信号，无需暴露
-    my_struct_t this_state;
+for (genvar k = 0; k < NUM_CH; k++) begin : g_ch
 
-    assign this_state = state[k];
-    
+    cnt_t      beat_cnt;  // 内部局部信号，无需暴露
+    ch_state_t cur_state;
+
+    assign cur_state = ch_state[k];
+
     always_ff @(posedge clk) begin
-        sig1 ...
+        beat_cnt ...
     end
 
     always_comb begin
-        if (this_state.last)
+        if (cur_state.last)
             ...
     end
 end
@@ -128,25 +128,27 @@ SystemVerilog 新语法下的新规范：
 - 不要写出深嵌套索引：
   ```systemverilog
   always_ff @(posedge clk)
-      a <= b[c[d]][e]; // 🙅‍♂️ 不要写这种 [] 嵌套地狱
+      rd_data <= mem_bank[bank_sel[req_id]][entry_idx]; // 🙅‍♂️ 不要写这种 [] 嵌套地狱
 
-  assign xxx_index = c[d]; // 无硬件代价，起一个自文档化的信号名
-  ...
+  // 无硬件代价，起一个自文档化的中间信号名
+  assign target_bank = bank_sel[req_id];
+  always_ff @(posedge clk)
+      rd_data <= mem_bank[target_bank][entry_idx];
   ```
 - 在 `generate for` 中先做预处理，避免满屏 `[]`：
   ```systemverilog
-  for (genvar i = 0; i < NUM; i++) begin : G_BLK
+  for (genvar i = 0; i < NUM_PORTS; i++) begin : g_port
       // 提前提取干净的本地参数
       localparam int BUS_ID = ID_TABLE[i];
 
       // 多声明这类中间信号，提高可读性
       // 在 HDL 中，多一次 assign 没有硬件代价
-      my_struct_t this_state;
-      assign this_state = state[i];
+      port_state_t cur_state;
+      assign cur_state = port_state[i];
 
       // 干净的引用
-      assign tran_valid = this_state.valid;
-      assign tran_is_wr = this_state.is_write;
+      assign req_valid = cur_state.valid;
+      assign req_is_wr = cur_state.is_write;
       ...
   end
   ```
@@ -201,27 +203,27 @@ SystemVerilog 在验证代码中会大量使用 `for` 循环；但在编写可�
 // Header
 // 模块说明：介绍模块功能、设计意图与约束条件
 
-module my_mod import my_pkg::*; #(
+module dma_ctrl import dma_pkg::*; #(
     // 类型参数说明：定义与用途
-    type my_type = logic [7:0],
+    type data_t = logic [7:0],
     // 参数说明：定义、用途与取值范围
-    parameter my_type my_param0 = 1,
+    parameter data_t INIT_VAL = DEFAULT_INIT_VAL, // 可直接使用 dma_pkg 中的参数
     // 结构选择参数化：为兼容 Verilog 例化，使用向量存储字符串
     // "IMPL_ONE" : 实现 1 说明
     // "IMPL_TWO" : 实现 2 说明
-    parameter bit [255:0] my_param1 = "IMPL_ONE"
+    parameter bit [255:0] IMPL_MODE = "IMPL_ONE"
 ) (
     // 信号组 0：时钟与复位
-    input   logic               clk     ,   // 若存在协议标准名（如 aclk），优先使用标准名
-    input   logic               rst_n   ,   // 若存在协议标准名（如 aresetn），优先使用标准名
+    input   logic               clk      ,  // 若存在协议标准名（如 aclk），优先使用标准名
+    input   logic               rst_n    ,  // 若存在协议标准名（如 aresetn），优先使用标准名
 
     // 信号组说明
-    input   logic               my_port1,   // 信号详细说明
-    output  my_type             my_port2,   // 信号说明
+    input   logic               req_en   ,  // 信号详细说明
+    output  data_t              data_out ,  // 信号说明
 
     // interface 说明
-    // my_if 的例化 parameter 约束（如有）
-    my_if.my_mp                 my_port3    // 信号说明
+    // bus_if 的例化 parameter 约束（如有）
+    bus_if.subordinate_mp       cfg_bus     // 信号说明
 );
 
 // ============================ Define ============================
@@ -232,7 +234,7 @@ module my_mod import my_pkg::*; #(
 
 // ============================ Functions ============================
 // 函数定义区域（如存在）
-// function automatic my_type fn_my_func;
+// function automatic data_t calc_next_val(...);
 
 // ============================ 分区 A ============================
 // 按功能逻辑组织分区
@@ -256,44 +258,44 @@ endmodule
 
 #### 2.2.1 静态类型转换
 
-传统 Verilog 中存在一个令人头疼的问题：在下面的例子中，如果不确定参数 `A` 和 `B` 会被如何重载，但确定赋值在语义上是安全的，该如何将 `b` 赋值给 `a`？
+传统 Verilog 中存在一个令人头疼的问题：在下面的例子中，如果不确定参数 `DST_W` 和 `SRC_W` 会被如何重载，但确定赋值在语义上是安全的，该如何将 `src_data` 赋值给 `dst_data`？
 
 ```verilog
-wire [A-1:0] a;
-wire [B-1:0] b;
+wire [DST_W-1:0] dst_data;
+wire [SRC_W-1:0] src_data;
 
-assign a = b;         // 当 B > A 时，触发 Lint 严重警告
-assign a = b[A-1:0];  // 当 B < A 时，直接报错
+assign dst_data = src_data;            // 当 SRC_W > DST_W 时，触发 Lint 严重警告
+assign dst_data = src_data[DST_W-1:0]; // 当 SRC_W < DST_W 时，直接报错
 
 always @(posedge clk)
-    b <= b + 3;       // 3 默认为 32 位宽，导致 Lint 位宽不匹配警告
+    src_data <= src_data + 3;          // 3 默认为 32 位宽，导致 Lint 位宽不匹配警告
 ```
 
 在 SystemVerilog 中的正确做法：
 
 ```systemverilog
-typedef logic [A-1:0] data_a_t;
-typedef logic [B-1:0] data_b_t; // 好习惯：定义先行
+typedef logic [DST_W-1:0] dst_data_t;
+typedef logic [SRC_W-1:0] src_data_t; // 好习惯：定义先行
 
-data_a_t a;
-data_b_t b;
+dst_data_t dst_data;
+src_data_t src_data;
 
-assign a = data_a_t'(b); // 明确表达转换意图，多截少补
+assign dst_data = dst_data_t'(src_data); // 明确表达转换意图，多截少补
 
 always_ff @(posedge clk) begin
-    b <= b + data_b_t'(3); // 明确表达位宽意图
+    src_data <= src_data + src_data_t'(3); // 明确表达位宽意图
 end
 ```
 
 对于不同位宽的比较和计算，类型转换也更加优雅。
 
 ```systemverilog
-d8b_t  num8;
-d10b_t num10;
+data8_t  val_8b;
+data10_t val_10b;
 
-// 停止写丑陋的 { 2'b0, num8 }
-// 也不要直接比较，会产生 lint 噪音
-assign cmp = num10 < d10b_t'(num8); 
+// 停止写丑陋的 { 2'b0, val_8b }
+// 也不要直接比较，会产生 Lint 噪音
+assign is_less = val_10b < data10_t'(val_8b);
 ```
 
 ### 2.3 打包数据结构
@@ -334,7 +336,7 @@ assign mask.addr    = '0;
 assign bid          = payload.id;
 
 // packed struct 可直接当作位向量进行位运算，完全合规
-assign masked_load = payload & mask;
+assign masked_payload = payload & mask;
 ```
 
 #### 2.3.2 `packed array`
@@ -348,13 +350,13 @@ assign wdata[i*8+:8] = 0;
 
 ```systemverilog
 // 更优雅的多维数组索引，告别 [i*8+:8]
-logic [WB-1:0][7:0] wdata;
+logic [DATA_BYTES-1:0][7:0] wdata;
 ```
 
 在大部分仿真器中，波形导出功能默认**不会记录 unpacked array（在 EDA 工具中常称为 MDA，多维数组）**的波形。这在设计上是合理的——RAM 通常使用 unpacked array 声明，记录它们会大幅拖慢仿真速度并占用大量磁盘空间；且 RAM 本质上是纯存储阵列，写入后其值不会自发变化，默认不记录并无不妥。在 SystemVerilog 中，你依然应当使用 unpacked array 来描述 RAM。但在传统 Verilog 时代，只要使用数组就会被这条规则波及，即便你写的根本不是 RAM。在 SystemVerilog 中，如果你希望数组信号被默认记录到波形中，应当使用 `packed array`：
 
 ```systemverilog
-my_state_t [MAX_BANK-1:0][NUM_PER_BANK-1:0] state; // 会被默认记录，并在波形浏览器中正确展开
+bank_state_t [NUM_BANKS-1:0][ENTRIES_PER_BANK-1:0] bank_state; // 会被默认记录，并在波形浏览器中正确展开
 ```
 
 #### 2.3.3 无用的 `packed union`
@@ -365,16 +367,16 @@ SystemVerilog 语法要求 `packed union` 的所有成员必须具有完全相�
 
 ```systemverilog
 // 正确的“联合体”替代写法
-logic [15:0][7:0] the_word;
-data_s the_word_as_data;
-cmd_s  the_word_as_cmd;
+logic [15:0][7:0] raw_word;
+data_s            word_as_data;
+cmd_s             word_as_cmd;
 
-assign the_word_as_data = data_s'(the_word);
-assign the_word_as_cmd  = cmd_s'(the_word);
+assign word_as_data = data_s'(raw_word);
+assign word_as_cmd  = cmd_s'(raw_word);
 
 always_comb begin
-    wstrb = the_word_as_data.strb;
-    addr  = the_word_as_cmd.addr;
+    wstrb = word_as_data.strb;
+    addr  = word_as_cmd.addr;
 end
 ```
 
@@ -409,31 +411,31 @@ end
 - **禁止从接口实例提取参数用于可综合代码**：在 `interface` *内部*定义和使用 `parameter` 是完全合法的；但**严禁在外部可综合逻辑中从接口实例提取参数**。这种写法在部分综合工具中兼容性极差，且极易因与编译器的 elaboration 顺序冲突而引发严重 bug。
 
   ```systemverilog
-  interface my_if #(
-      parameter int WIDTH = 8
+  interface bus_if #(
+      parameter int DATA_W = 8
   );
-      logic [WIDTH-1:0] my_vec;
-      modport my_mp (input my_vec);
+      logic [DATA_W-1:0] data;
+      modport rx_mp (input data);
   endinterface
 
-  module my_mod (
-      my_if.my_mp my_port
+  module rx_unit (
+      bus_if.rx_mp rx_bus
   );
-      logic [my_port.WIDTH-1:0] my_signal;          // 禁止！
-      localparam int WIDTH = $bits(my_port.my_vec); // 禁止！
-      // WIDTH 依赖接口实例参数，在可综合代码中存在兼容性隐患，必须避免
+      logic [rx_bus.DATA_W-1:0] local_data;          // 禁止！
+      localparam int DATA_W = $bits(rx_bus.data);    // 禁止！
+      // DATA_W 依赖接口实例参数，在可综合代码中存在兼容性隐患，必须避免
   endmodule
   ```
 
 - **语法禁止在模块端口声明处指定接口参数**：`interface` 的 `parameter` 是在上层例化时被重载的，模块端口声明 `modport` 时无法指定。这是 SystemVerilog 本身的语法限制。对此，应在端口注释中与上层集成者明确约定，并配合断言在仿真初始化阶段进行检查。
 
   ```systemverilog
-  module my_mod (
+  module dma_engine (
       // m_axi parameters 约定:
       //   AXI_ID_WIDTH   >= 7
       //   AXI_ADDR_WIDTH >= 32
       //   AXI_DATA_WIDTH == 64
-      axi4_if.my_mp m_axi
+      axi4_if.manager_mp m_axi
   );
 
       // 仿真初始化时检查 m_axi 参数合法性（断言不参与综合，允许提取参数）
@@ -454,24 +456,24 @@ end
 - **`case` 的高级匹配技巧**：技巧本身并非 SystemVerilog 的新特性，但结合 `inside` 与反向 `case (1'b1)`，可以写出比深层 `if` 嵌套清晰得多的分支逻辑：
 
   ```systemverilog
-  logic cond1, cond2;
-  logic [7:0] cond3;
+  logic       is_idle, is_bypass;
+  logic [7:0] opcode;
 
   // 正向匹配：每个分支的条件一目了然，替代深层嵌套
   always_comb begin
-      case ({ cond1, cond2, cond3 }) inside
-          { 2'b00, 8'h?? } : out1 = 1'b1; // 注释：解释分支意义
-          { 2'b1?, 8'h00 } : out1 = 1'b0;
-          default          : out1 = 1'b0;
+      case ({ is_idle, is_bypass, opcode }) inside
+          { 2'b00, 8'h?? } : use_fast_path = 1'b1; // 注释：解释分支意义
+          { 2'b1?, 8'h00 } : use_fast_path = 1'b0;
+          default          : use_fast_path = 1'b0;
       endcase
   end
 
   // 反向匹配：适合优先级译码电路
   always_ff @(posedge clk) begin
       priority case (1'b1)
-          cond1          : out2 <= 1'b1;
-          cond2          : out2 <= 1'b0;
-          cond3 == 8'h00 : out2 <= 1'b0;
+          is_idle        : req_accept <= 1'b1;
+          is_bypass      : req_accept <= 1'b0;
+          opcode == 8'h00: req_accept <= 1'b0;
           default        : begin end // 避免触发 Lint 假阳性警告的权宜写法，仅限于 always_ff
       endcase
   end
@@ -488,11 +490,39 @@ Verilog 早已支持使用 `parameter` 关键字为模块添加编译期参数�
 
 在细化（elaboration）阶段，综合器会先将 `parameter`、`localparam`、`type` 等全部求解完毕，从而生成多个不同配置的模块实例。
 
+当参数数量非常多时，层层传递会导致大量重复代码。工程中常见的做法是在 `package` 里先定义一个 `packed struct` 来打包所有参数，然后每一层只需传递并重载这一个结构体。但这种做法也有局限：结构体成员的维度必须在定义时固定，如果参数中某个数组的长度本身也需要随配置重载，就无能为力了。
+
+`parameter` 的另一个局限是无法传递 `function`，因此无法直接把一段逻辑作为参数传入模块。
+
 **宏定义**
 
-Verilog 继承了 C 语言的宏定义（`` `define ``）。由于宏定义是纯文本替换，它是唯一一种能直接控制端口（port）是否存在的参数化手段。
+Verilog 继承了 C 语言的宏定义（`` `define ``）。由于宏定义是纯文本替换，它是唯一一种能直接控制端口（port）是否存在的参数化手段。它几乎可以参数化任意语法结构——你可以直接把一整段代码封装成一个宏，甚至通过 ``` `` ``` 运算符拼接标识符名称：
 
-但 IEEE 标准对于宏的作用域——“编译单元”（compilation unit）——存在模糊性，导致编译器衍生出两种处理模式：
+```systemverilog
+// 通过 `` 拼接标识符，批量生成带统一前缀的握手信号与打拍逻辑
+`define PIPE_STAGE(PREFIX, WIDTH)                           \
+    logic             PREFIX``_valid_d1;                    \
+    logic [WIDTH-1:0] PREFIX``_data_d1;                     \
+    always_ff @(posedge clk or negedge rst_n) begin         \
+        if (!rst_n) begin                                   \
+            PREFIX``_valid_d1 <= 1'b0;                      \
+        end else begin                                      \
+            PREFIX``_valid_d1 <= PREFIX``_valid;            \
+        end                                                 \
+    end                                                     \
+    always_ff @(posedge clk) begin                          \
+        if (PREFIX``_valid) begin                           \
+            PREFIX``_data_d1 <= PREFIX``_data;              \
+        end                                                 \
+    end
+
+// 使用宏：展开后生成 req_valid_d1 / req_data_d1 及其对应的寄存器逻辑
+`PIPE_STAGE(req, 32)
+```
+
+**Verilog 宏定义的缺陷**
+
+IEEE 标准对于宏的作用域——“编译单元”（compilation unit）——存在模糊性，导致编译器衍生出两种处理模式：
 
 - 多文件编译单元（MFCU）：所有编译文件共享全局宏，本质上等同于把文件列表中的所有文件拼接成一个大源码文件。
 - 单文件编译单元（SFCU）：每个文件相互独立，宏的作用域随文件结束而失效。
@@ -535,6 +565,46 @@ Verilog 继承了 C 语言的宏定义（`` `define ``）。由于宏定义是�
 与宏定义类似，同一份代码 `import` 的 `package` 是固定的，无法以不同的参数在设计中多次例化。
 
 在实际工程中，如果既要“以不同参数在设计中多次例化”，又需要用 `package` 或宏来组织复杂参数，通常需要借助外部脚本或代码生成工具先进行预处理，产出不同版本的源码。
+
+**拆分配置包与内部包（`import` + `export`）**
+
+在 IP 交付或团队协作中，可以把**允许集成者修改的配置参数**与**内部使用、不应修改的派生常量和类型**拆分为不同的 `package`，并在内部包中通过 `import` 引入、再用 `export` 透传配置项。这样既隔离了修改权限，又让子模块只需 `import` 一个包即可获取全部定义：
+
+```systemverilog
+// my_ip_cfg_pkg.sv：对外开放的配置包（集成者可按需修改）
+package my_ip_cfg_pkg;
+    localparam int DATA_W = 64;
+    localparam int DEPTH  = 16;
+endpackage
+
+// my_ip_pkg.sv：IP 内部包（集成者不应修改）
+package my_ip_pkg;
+    import my_ip_cfg_pkg::*;
+
+    // 显式导出需要透传给下游模块的配置参数
+    // 注意：若改用通配符 export my_ip_cfg_pkg::*;，IEEE 1800 仅会导出
+    // 在本 package 中实际被引用（或显式 import）过的符号，未引用的符号不会被导出
+    export my_ip_cfg_pkg::DATA_W;
+    export my_ip_cfg_pkg::DEPTH;
+
+    // 基于用户配置推导的内部常量与类型
+    localparam int STRB_W = DATA_W / 8;
+    localparam int PTR_W  = $clog2(DEPTH);
+
+    typedef struct packed {
+        logic [DATA_W-1:0] data;
+        logic [STRB_W-1:0] strb;
+    } my_ip_beat_t;
+endpackage
+
+// 子模块只需 import 内部包，即可同时使用配置参数与派生类型
+module my_ip_sub import my_ip_pkg::*; (
+    input  my_ip_beat_t      in_beat,
+    output logic [PTR_W-1:0] rd_ptr
+);
+    // 既可使用 DATA_W / DEPTH，也可使用 STRB_W / PTR_W / my_ip_beat_t
+endmodule
+```
 
 ## 3. 命名风格
 
@@ -593,7 +663,7 @@ Verilog 继承了 C 语言的宏定义（`` `define ``）。由于宏定义是�
 - **低有效**：任何低有效信号应以 `_n` 结尾。
 - **时钟**：通常命名为 `clk`。
 - **复位**：通常命名为 `rst_n`；若协议另有规定（如 AMBA 的 `aresetn` 或 `presetn`），则遵循协议命名。
-- **打拍**:想要简单表达信号被触发器存储，形成固定延迟的信号，使用 `_d1` 这种标志。当逻辑中设计中这种标识太多，则应该考虑用一套一致的流水级数标记来表示。
+- **打拍**：若只需简单表达信号经触发器存储形成的固定延迟，可使用 `_d1` 这类后缀。当设计中此类标识过多时，则应改用一套一致的流水级标记来表示。
 - **流水级**：对于长流水线，使用 `_s{n}` 后缀表示信号所属的流水级，遵循如下一致的规律：
   - 组合逻辑：`yyy_s{k} = f(xxx_s{k})`
   - 寄存器：`zzz_s{k+1} <= zzz_s{k}`
@@ -602,7 +672,8 @@ Verilog 继承了 C 语言的宏定义（`` `define ``）。由于宏定义是�
 避免一些虽常见于旧式 Verilog 代码但并不合理的命名习惯：
 
 - **避免 IO 后缀**：避免为模块端口添加 `_i` 和 `_o` 后缀，这种做法与层次一致性原则相冲突。
-- **避免 `_d` / `_q` / `_reg`**：避免机械地为信号添加 `_d` 和 `_q` 后缀，信号声明不应绑定物理实现。禁止使用 `_reg` 后缀，以免与后端流程发生冲突。
+- **避免 `_d` / `_q` / `_reg` / `_ff`**：避免机械地为信号添加 `_d`、`_q`、`_ff` 等后缀来标记其物理实现。
+  - 有时为了表达软件配置寄存器（CSR），会有人使用 `_reg` 后缀；但 `reg` 属于多义词，容易与后端流程中的寄存器（flip-flop）产生歧义或命名冲突，应当避免（建议改用 `cfg_`、`csr_` 等更明确的标识）。
 
 ### 3.5 例化命名
 
@@ -664,15 +735,18 @@ Verilog 继承了 C 语言的宏定义（`` `define ``）。由于宏定义是�
 
 - **异步复位**：ASIC 中默认使用异步复位（`or negedge rst_n`）。这不仅能直接复用带异步复位端的标准单元触发器、省去同步复位在 D 端引入的额外 MUX 面积，也能显著降低后端物理设计与复位树时序收敛的难度。
   ```systemverilog
-  always_ff @(posedge clk or negedge rst_n) begin 
-      if (!rst_n)       // 异步复位条件**必须**单独写，不能与同步条件合并
-          sig <= '0;
-      else if (clear)   // 如果存在软复位
-          sig <= '0;
+  always_ff @(posedge clk or negedge rst_n) begin
+      if (!rst_n)          // 异步复位条件**必须**单独写，不能与同步条件合并
+          req_valid <= '0;
+      else if (soft_clear) // 如果存在软复位
+          req_valid <= '0;
       else ...
   end
   ```
-- **无需复位**：像 `data` 或 `payload` 这类由 `valid` 等控制标志限定有效性的数据信号，通常**不需要复位**，这样可以显著节省 ASIC 面积与布线资源。RAM 内部的存储单元通常也不需要复位。
+- **无需复位**：像 `data` 或 `payload` 这类由 `valid` 等控制标志限定有效性的数据信号（非控制信号），通常**不需要复位**，这样可以显著节省 ASIC 面积。
+  - RAM 内部的存储单元无法直接复位。
+  - 模块顶层的输出端口信号，除非协议明确说明在无效态下为“不关心”（don't-care），否则仍建议提供确定的复位值。
+  - 权衡优化收益：如果移除复位后功能依然正常，这是值得考虑的面积优化；如果移除复位后反而需要增加额外逻辑才能保证功能正确，则应保持谨慎——节省的复位开销往往无法抵消新增逻辑的代价。
 - **扇出控制**：在大型模块设计中，避免创建直接驱动所有寄存器的“超级控制信号”（如全局软复位或全局使能开关），过大的扇出会导致严重的布线拥塞。
   - 推荐做法一：通过少量本地寄存器，利用全局信号生成局部次级控制信号。
   - 推荐做法二：让控制信号随数据流和流水线逐级传播。

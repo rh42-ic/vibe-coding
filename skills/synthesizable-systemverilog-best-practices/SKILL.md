@@ -77,18 +77,18 @@ In an HDL, this pattern offers zero PPA advantage and yields the exact same synt
 ```systemverilog
 // Anti-pattern: scattering `for` loops across separate `always` blocks
 // DON'T do this
-logic       [KN-1:0][W1-1:0] sig1;
-my_struct_t [KN-1:0]         state;
+logic      [NUM_CH-1:0][CNT_W-1:0] beat_cnt;
+ch_state_t [NUM_CH-1:0]            ch_state;
 
 always_ff @(posedge clk) begin
-    for (int k = 0; k < KN; k++) begin
-        sig1[k] ...
+    for (int k = 0; k < NUM_CH; k++) begin
+        beat_cnt[k] ...
     end
 end
 
 always_comb begin
-    for (int k = 0; k < KN; k++) begin
-        if (state[k].last)
+    for (int k = 0; k < NUM_CH; k++) begin
+        if (ch_state[k].last)
             ...
     end
 end
@@ -99,21 +99,21 @@ Hardware is spatially parallel. Bundling signals and logic together per channel 
 Correct pattern: emphasize logical cohesion by completing cohesive functionality inside a submodule or a `generate` block:
 
 ```systemverilog
-my_struct_t [KN-1:0] state; // Exposed external signal
+ch_state_t [NUM_CH-1:0] ch_state; // Exposed external signal
 
-for (genvar k = 0; k < KN; k++) begin : g_blk1
+for (genvar k = 0; k < NUM_CH; k++) begin : g_ch
 
-    type1_t sig1; // Internal local signal, no need to expose
-    my_struct_t this_state;
+    cnt_t      beat_cnt;  // Internal local signal, no need to expose
+    ch_state_t cur_state;
 
-    assign this_state = state[k];
+    assign cur_state = ch_state[k];
 
     always_ff @(posedge clk) begin
-        sig1 ...
+        beat_cnt ...
     end
 
     always_comb begin
-        if (this_state.last)
+        if (cur_state.last)
             ...
     end
 end
@@ -133,25 +133,27 @@ New rules under modern SystemVerilog syntax:
 - Do not write deeply nested indexing:
   ```systemverilog
   always_ff @(posedge clk)
-      a <= b[c[d]][e]; // 🙅‍♂️ Do not write [] nesting hell like this
+      rd_data <= mem_bank[bank_sel[req_id]][entry_idx]; // 🙅‍♂️ Do not write [] nesting hell like this
 
-  assign xxx_index = c[d]; // Zero hardware cost; give it a self-documenting signal name
-  ...
+  // Zero hardware cost; give it a self-documenting intermediate signal name
+  assign target_bank = bank_sel[req_id];
+  always_ff @(posedge clk)
+      rd_data <= mem_bank[target_bank][entry_idx];
   ```
 - Preprocess inside `generate for` to avoid `[]` clutter across the block:
   ```systemverilog
-  for (genvar i = 0; i < NUM; i++) begin : G_BLK
+  for (genvar i = 0; i < NUM_PORTS; i++) begin : g_port
       // Extract clean local parameters up front
       localparam int BUS_ID = ID_TABLE[i];
 
       // Declare intermediate signals like this to improve readability
       // In an HDL, an extra assign has zero hardware cost
-      my_struct_t this_state;
-      assign this_state = state[i];
+      port_state_t cur_state;
+      assign cur_state = port_state[i];
 
       // Clean references
-      assign tran_valid = this_state.valid;
-      assign tran_is_wr = this_state.is_write;
+      assign req_valid = cur_state.valid;
+      assign req_is_wr = cur_state.is_write;
       ...
   end
   ```
@@ -206,31 +208,29 @@ High-quality comments should supplement the code, not translate it line by line.
 
 ```systemverilog
 // Header
+// Module description: functionality, design intent, and usage constraints
 
-// Module description, explaining the module's role
-//
-
-module my_mod import my_pkg::*; #(
-    // Type description: its definition and purpose
-    type my_type = logic [7:0]  ,
-    // Parameter description: its definition, purpose, and valid range
-    parameter my_type my_param0 = 1 ,
+module dma_ctrl import dma_pkg::*; #(
+    // Type parameter description: definition and purpose
+    type data_t = logic [7:0],
+    // Parameter description: definition, purpose, and valid range
+    parameter data_t INIT_VAL = DEFAULT_INIT_VAL, // Parameters from dma_pkg can be used directly
     // Structural-selection parameterization; a bit vector stores the string for compatibility with Verilog callers
     // "IMPL_ONE" : description of implementation 1
     // "IMPL_TWO" : description of implementation 2
-    parameter bit [255:0] my_param1 = "IMPL_ONE"
+    parameter bit [255:0] IMPL_MODE = "IMPL_ONE"
 ) (
-    // Signal group 0, signal description
-    input   logic               clk     ,   // If the clock has a standard protocol name (e.g., aclk), prefer the standard name
-    input   logic               rst_n   ,   // If the reset has a standard protocol name (e.g., aresetn), prefer the standard name
+    // Signal group 0: clock and reset
+    input   logic               clk      ,  // If the clock has a standard protocol name (e.g., aclk), prefer the standard name
+    input   logic               rst_n    ,  // If the reset has a standard protocol name (e.g., aresetn), prefer the standard name
 
     // Signal group description
-    input   logic               my_port1,   // Detailed signal description
-    output  my_type             my_port2,   // Signal description
+    input   logic               req_en   ,  // Detailed signal description
+    output  data_t              data_out ,  // Signal description
 
     // interface description
-    // Constraints on my_if instantiation parameters (if any)
-    my_if.my_mp                 my_port3    // Signal description
+    // Constraints on bus_if instantiation parameters (if any)
+    bus_if.subordinate_mp       cfg_bus     // Signal description
 );
 
 // ============================ Define ============================
@@ -238,11 +238,10 @@ module my_mod import my_pkg::*; #(
 
 // ============================ Declare ============================
 // Signal declaration section; signals are grouped by the function they serve
-//
 
-// ============================ functions ============================
-// Function definition section, if any
-// function automatic my_type fn_my_func;
+// ============================ Functions ============================
+// Function definition section (if any)
+// function automatic data_t calc_next_val(...);
 
 // ============================ Section A ============================
 // Partitions organized by functional logic
@@ -250,10 +249,9 @@ module my_mod import my_pkg::*; #(
 // ============================ Section B ============================
 
 // ============================ Assertions ============================
-// Add debug assertions
+// Add assertions for simulation debugging and formal verification
 
 endmodule
-
 ```
 
 ### 2.2 Type Definitions, Declarations, and Procedural Blocks
@@ -267,44 +265,44 @@ Combined with the `typedef` keyword and `type` parameters, defining types before
 
 #### 2.2.1 Static Type Casting
 
-Legacy Verilog has an annoying problem: in the example below, if you do not know how parameters `A` and `B` will be overridden, yet you know the assignment is semantically safe, how do you assign `b` to `a`?
+Legacy Verilog has an annoying problem: in the example below, if you do not know how parameters `DST_W` and `SRC_W` will be overridden, yet you know the assignment is semantically safe, how do you assign `src_data` to `dst_data`?
 
 ```verilog
-wire [A-1:0] a;
-wire [B-1:0] b;
+wire [DST_W-1:0] dst_data;
+wire [SRC_W-1:0] src_data;
 
-assign a = b;         // Triggers a severe lint warning when B > A
-assign a = b[A-1:0];  // Syntax/elaboration error when B < A
+assign dst_data = src_data;            // Triggers a severe lint warning when SRC_W > DST_W
+assign dst_data = src_data[DST_W-1:0]; // Syntax/elaboration error when SRC_W < DST_W
 
 always @(posedge clk)
-    b <= b + 3;       // 3 defaults to 32-bit wide, causing a lint width-mismatch warning
+    src_data <= src_data + 3;          // 3 defaults to 32-bit wide, causing a lint width-mismatch warning
 ```
 
 The right approach in SystemVerilog:
 
 ```systemverilog
-typedef logic [A-1:0] data_a_t;
-typedef logic [B-1:0] data_b_t; // Good habit: define types first
+typedef logic [DST_W-1:0] dst_data_t;
+typedef logic [SRC_W-1:0] src_data_t; // Good habit: define types first
 
-data_a_t a;
-data_b_t b;
+dst_data_t dst_data;
+src_data_t src_data;
 
-assign a = data_a_t'(b); // Clearly expresses intent: truncate upper bits or zero-extend
+assign dst_data = dst_data_t'(src_data); // Clearly expresses intent: truncate upper bits or zero-extend
 
 always_ff @(posedge clk) begin
-    b <= b + data_b_t'(3); // Clearly expresses bit-width intent
+    src_data <= src_data + src_data_t'(3); // Clearly expresses bit-width intent
 end
 ```
 
 Static type casting is also much cleaner for comparisons and arithmetic across different bit widths:
 
 ```systemverilog
-d8b_t  num8;
-d10b_t num10;
+data8_t  val_8b;
+data10_t val_10b;
 
-// Stop writing ugly { 2'b0, num8 }
+// Stop writing ugly { 2'b0, val_8b }
 // And do not compare directly, which produces lint noise
-assign cmp = num10 < d10b_t'(num8);
+assign is_less = val_10b < data10_t'(val_8b);
 ```
 
 ### 2.3 Packed Data Structures
@@ -345,7 +343,7 @@ assign mask.addr    = '0;
 assign bid          = payload.id;
 
 // A packed struct can be used directly just like a vector, fully legal
-assign masked_load = payload & mask;
+assign masked_payload = payload & mask;
 ```
 
 #### 2.3.2 `packed array`
@@ -359,13 +357,13 @@ Use `packed array` to write reliable, readable code:
 
 ```systemverilog
 // Cleaner multidimensional array indexing; stop writing [i*8+:8]
-logic [WB-1:0][7:0] wdata;
+logic [DATA_BYTES-1:0][7:0] wdata;
 ```
 
 In most simulators, waveform dumping **does not capture unpacked arrays (often referred to as MDAs, multi-dimensional arrays, in EDA tools)** by default. This makes sense because RAMs are typically declared as unpacked arrays: dumping them slows down simulation and consumes huge amounts of disk space, and since a RAM is fundamentally a pure storage array whose contents do not change spontaneously after being written, omitting them by default is reasonable. In SystemVerilog, you should still use unpacked arrays to model RAMs. However, in the Verilog era, any array was caught by this rule even when it was not a RAM at all. In SystemVerilog, if you want an array signal to be captured in waveforms by default, use a `packed array`:
 
 ```systemverilog
-my_state_t [MAX_BANK-1:0][NUM_PER_BANK-1:0] state; // Captured by default and properly expanded in the waveform viewer
+bank_state_t [NUM_BANKS-1:0][ENTRIES_PER_BANK-1:0] bank_state; // Captured by default and properly expanded in the waveform viewer
 ```
 
 #### 2.3.3 Useless `packed union`
@@ -376,16 +374,16 @@ When you need to interpret the same data through different views, write it like 
 
 ```systemverilog
 // The right way to express a union-like view
-logic [15:0][7:0] the_word;
-data_s the_word_as_data;
-cmd_s  the_word_as_cmd;
+logic [15:0][7:0] raw_word;
+data_s            word_as_data;
+cmd_s             word_as_cmd;
 
-assign the_word_as_data = data_s'(the_word);
-assign the_word_as_cmd  = cmd_s'(the_word);
+assign word_as_data = data_s'(raw_word);
+assign word_as_cmd  = cmd_s'(raw_word);
 
 always_comb begin
-    wstrb = the_word_as_data.strb;
-    addr  = the_word_as_cmd.addr;
+    wstrb = word_as_data.strb;
+    addr  = word_as_cmd.addr;
 end
 ```
 
@@ -425,19 +423,19 @@ Packages are the "single source of truth" for shared types, constants, and logic
   and frequently causes serious bugs by conflicting with the compiler's elaboration order.
 
   ```systemverilog
-  interface my_if #(
-      parameter int WIDTH = 8
+  interface bus_if #(
+      parameter int DATA_W = 8
   );
-      logic [WIDTH-1:0] my_vec;
-      modport my_mp (input my_vec);
+      logic [DATA_W-1:0] data;
+      modport rx_mp (input data);
   endinterface
 
-  module my_mod (
-      my_if.my_mp my_port
+  module rx_unit (
+      bus_if.rx_mp rx_bus
   );
-      logic [my_port.WIDTH-1:0] my_signal;          // Forbidden!
-      localparam int WIDTH = $bits(my_port.my_vec); // Forbidden!
-      // WIDTH depends on an interface instance parameter; this poses compatibility hazards in synthesizable code and must be avoided
+      logic [rx_bus.DATA_W-1:0] local_data;          // Forbidden!
+      localparam int DATA_W = $bits(rx_bus.data);    // Forbidden!
+      // DATA_W depends on an interface instance parameter; this poses compatibility hazards in synthesizable code and must be avoided
   endmodule
   ```
 
@@ -445,12 +443,12 @@ Packages are the "single source of truth" for shared types, constants, and logic
   This is an inherent syntax limitation of SystemVerilog. Therefore, you should document the parameter constraints clearly in the port comments for upper-level integrators, and pair them with assertions to check validity at simulation initialization.
 
   ```systemverilog
-  module my_mod (
+  module dma_engine (
       // m_axi parameter constraints:
       //   AXI_ID_WIDTH   >= 7
       //   AXI_ADDR_WIDTH >= 32
       //   AXI_DATA_WIDTH == 64
-      axi4_if.my_mp m_axi
+      axi4_if.manager_mp m_axi
   );
 
       // Check m_axi parameter validity at simulation initialization (assertions are unsynthesizable, so extracting parameters is allowed)
@@ -471,24 +469,24 @@ Packages are the "single source of truth" for shared types, constants, and logic
 - **Advanced `case` matching techniques**: while technique itself is not new, combining `case ... inside` with reverse `case (1'b1)` produces far more readable branching logic than deeply nested `if` statements:
 
   ```systemverilog
-  logic cond1, cond2;
-  logic [7:0] cond3;
+  logic       is_idle, is_bypass;
+  logic [7:0] opcode;
 
   // Forward matching: each branch condition is crystal clear, replacing deep nesting
   always_comb begin
-      case ({ cond1, cond2, cond3 }) inside
-          { 2'b00, 8'h?? } : out1 = 1'b1; // Comment explaining the branch intent
-          { 2'b1?, 8'h00 } : out1 = 1'b0;
-          default          : out1 = 1'b0;
+      case ({ is_idle, is_bypass, opcode }) inside
+          { 2'b00, 8'h?? } : use_fast_path = 1'b1; // Comment explaining the branch intent
+          { 2'b1?, 8'h00 } : use_fast_path = 1'b0;
+          default          : use_fast_path = 1'b0;
       endcase
   end
 
   // Reverse matching: ideal for priority-encoded logic
   always_ff @(posedge clk) begin
       priority case (1'b1)
-          cond1          : out2 <= 1'b1;
-          cond2          : out2 <= 1'b0;
-          cond3 == 8'h00 : out2 <= 1'b0;
+          is_idle        : req_accept <= 1'b1;
+          is_bypass      : req_accept <= 1'b0;
+          opcode == 8'h00: req_accept <= 1'b0;
           default        : begin end // Practical workaround to silence lint noise, for always_ff only
       endcase
   end
@@ -506,11 +504,39 @@ It works very well for changing widths and depths, and can also be combined with
 
 During elaboration, the synthesizer first resolves all `parameter` / `localparam` / `type` values, then produces multiple versions of the module code.
 
+When there are many parameters, passing them down through every hierarchy level creates heavy boilerplate. A common engineering practice is to define a `packed struct` in a `package` to bundle all parameters, and pass/override that single struct at each level. However, this approach has a limitation: the dimensions of struct members must be fixed at type-definition time, so it cannot handle cases where the length of a parameter array itself needs to be overridden.
+
+Another limitation of `parameter` is that it cannot pass a `function`, so custom logic cannot be passed directly into a module as a parameter.
+
 **Macros**
 
-Verilog inherits C-style macro definitions (`define`). Because macros are pure text processing, they are the only way to directly parameterize whether a port exists.
+Verilog inherits C-style macro definitions (`` `define ``). Because macros are pure text substitution, they are the only parameterization mechanism that can directly control whether a port exists. They can parameterize almost any syntax construct — you can wrap an entire block of code into a macro and even concatenate identifier names using the ``` `` ``` token-pasting operator:
 
-However, the IEEE standard is ambiguous about the scope of macros — the "compilation unit" — which has led compilers to adopt two behaviors:
+```systemverilog
+// Use `` to paste identifiers and generate prefixed handshake signals & pipeline registers
+`define PIPE_STAGE(PREFIX, WIDTH)                           \
+    logic             PREFIX``_valid_d1;                    \
+    logic [WIDTH-1:0] PREFIX``_data_d1;                     \
+    always_ff @(posedge clk or negedge rst_n) begin         \
+        if (!rst_n) begin                                   \
+            PREFIX``_valid_d1 <= 1'b0;                      \
+        end else begin                                      \
+            PREFIX``_valid_d1 <= PREFIX``_valid;            \
+        end                                                 \
+    end                                                     \
+    always_ff @(posedge clk) begin                          \
+        if (PREFIX``_valid) begin                           \
+            PREFIX``_data_d1 <= PREFIX``_data;              \
+        end                                                 \
+    end
+
+// Macro usage: expands to req_valid_d1 / req_data_d1 and their register logic
+`PIPE_STAGE(req, 32)
+```
+
+**Drawbacks of Verilog Macros**
+
+The IEEE standard is ambiguous about the scope of macros — the "compilation unit" — which has led compilers to adopt two behaviors:
 
 - Multiple-file compilation unit (MFCU): all compiled files share global macros, essentially concatenating all files in the file list into one large source file.
 - Single-file compilation unit (SFCU): each file is independent, and macros expire when the file ends.
@@ -552,6 +578,46 @@ Like macros, the package imported by a given source file is fixed, so the same s
 
 In practical engineering experience, if you truly need to "instantiate the same module multiple times with different parameters" while also organizing the parameters via package/define,
 you generally have to rely on scripts and additional tools to "pre-compile" and generate different versions of the source code.
+
+**Splitting Config and Internal Packages (`import` + `export`)**
+
+For IP delivery or team collaboration, you can split **integrator-configurable parameters** and **internal, read-only derived constants/types** into two separate `package`s. The internal package `import`s the config package and re-`export`s the required configuration items. This isolates edit permissions while allowing submodules to get all definitions via a single `import`:
+
+```systemverilog
+// my_ip_cfg_pkg.sv: integrator-facing config package (safe to modify)
+package my_ip_cfg_pkg;
+    localparam int DATA_W = 64;
+    localparam int DEPTH  = 16;
+endpackage
+
+// my_ip_pkg.sv: internal IP package (do not modify during integration)
+package my_ip_pkg;
+    import my_ip_cfg_pkg::*;
+
+    // Explicitly re-export config parameters needed by downstream submodules
+    // Note: with wildcard `export my_ip_cfg_pkg::*;`, IEEE 1800 only exports
+    // symbols that are actually referenced (or explicitly imported) in this package
+    export my_ip_cfg_pkg::DATA_W;
+    export my_ip_cfg_pkg::DEPTH;
+
+    // Derived internal constants and types
+    localparam int STRB_W = DATA_W / 8;
+    localparam int PTR_W  = $clog2(DEPTH);
+
+    typedef struct packed {
+        logic [DATA_W-1:0] data;
+        logic [STRB_W-1:0] strb;
+    } my_ip_beat_t;
+endpackage
+
+// Submodules only need to import the internal package to access both config and derived items
+module my_ip_sub import my_ip_pkg::*; (
+    input  my_ip_beat_t      in_beat,
+    output logic [PTR_W-1:0] rd_ptr
+);
+    // DATA_W / DEPTH as well as STRB_W / PTR_W / my_ip_beat_t are all directly visible
+endmodule
+```
 
 ## 3. Naming Style
 
@@ -611,15 +677,17 @@ Always remember the key principle: signal names should reflect logical semantics
 - **Active-low**: any active-low signal should end with `_n`.
 - **Clocks**: conventionally named `clk`.
 - **Resets**: conventionally named `rst_n`, unless the protocol specifies otherwise, such as AMBA's `aresetn` or `presetn`.
+- **Single-stage delaying (registering)**: to simply indicate a signal delayed by a fixed number of flip-flop cycles, use a suffix like `_d1`. When too many such markers accumulate in a design, switch to a consistent pipeline-stage numbering scheme instead.
 - **Pipeline stages**: for long pipelines, use `_s{n}` to denote the stage at which a signal is computed or used, forming a clean regularity:
   - Combinational logic: `yyy_s{k} = f(xxx_s{k})`.
   - Registers: `zzz_s{k+1} <= zzz_s{k}`.
-  - RAM: `read_addr{k}` -> `read_data{k+1}`
+  - RAM: `read_addr_s{k}` -> `read_data_s{k+1}`
 
 Avoid practices that Verilog-style code glorifies but that are not good ideas:
 
 - **Avoid IO suffixes**: it is recommended to avoid adding `_i` and `_o` suffixes to module ports. This practice conflicts with hierarchical consistency.
-- **Avoid `_d` / `_q` / `_reg`**: it is recommended to avoid mechanically appending `_d` and `_q` suffixes to signals. Declarations should not care about the physical implementation. The `_reg` suffix is prohibited to prevent conflicts with the back-end flow.
+- **Avoid `_d` / `_q` / `_reg` / `_ff`**: avoid mechanically appending `_d`, `_q`, `_ff`, etc. to signals to denote their physical implementation.
+  - Some engineers append `_reg` to denote a software-configurable register (CSR). However, `reg` is ambiguous and can easily cause confusion or naming conflicts with flip-flop registers in the back-end flow — avoid it (prefer clearer tags such as `cfg_` or `csr_`).
 
 ### 3.5 Instance Naming
 
@@ -680,7 +748,19 @@ The latter means that "hand-writing CDC circuits inline in the code" is prohibit
 For ASIC design, many of these best practices may differ significantly from earlier FPGA-oriented advice.
 
 - **Asynchronous reset**: use asynchronous reset by default in ASICs (`or negedge rst_n`). This allows direct use of standard-cell flip-flops with asynchronous reset pins (avoiding the extra D-input MUX area of synchronous resets) and significantly eases back-end physical design and reset-tree timing closure.
-- **No reset needed**: data signals whose validity is qualified by a control flag such as `valid` (e.g., `data` or `payload`) usually **do not need a reset**, which saves significant ASIC area and routing resources. Registers inside RAMs are also typically not reset.
+  ```systemverilog
+  always_ff @(posedge clk or negedge rst_n) begin
+      if (!rst_n)          // The async reset condition MUST be written separately, never merged with sync conditions
+          req_valid <= '0;
+      else if (soft_clear) // If a soft reset exists
+          req_valid <= '0;
+      else ...
+  end
+  ```
+- **No reset needed**: non-control data signals whose validity is qualified by a control flag such as `valid` (e.g., `data` or `payload`) usually **do not need a reset**, which saves significant ASIC area.
+  - Storage cells inside RAMs cannot be directly reset.
+  - Top-level module output ports should still be given deterministic reset values unless the protocol explicitly marks them as "don't-care" when idle/invalid.
+  - Weigh the trade-off: if removing a reset leaves functionality completely intact, it is a worthwhile area optimization; if removing it forces you to add extra logic to maintain correctness, be cautious — the saved reset overhead rarely outweighs the cost of the added logic.
 - **Fan-out**: in large module designs, avoid creating super control signals (such as soft resets/enables) that directly drive all registers, because such enormous fan-out causes routing congestion.
   - The correct approach is to generate local, secondary control signals from these global signals through a small number of local registers.
   - Another correct approach is to let the control signals propagate along with the datapath and pipeline.
