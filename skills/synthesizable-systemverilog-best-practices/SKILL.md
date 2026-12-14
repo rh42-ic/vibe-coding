@@ -774,3 +774,10 @@ For ASIC design, many of these best practices may differ significantly from earl
   3. Alternatively, implement it with an `if` statement.
 - `function`s should be explicitly declared with `automatic` lifetime.
 - Pre-process the signals involved in computations with static casts to unify their widths and signedness. This avoids many false-positive lint warnings.
+
+### 7.1 Do Not Use `-Wall`
+
+**Unless explicitly required by project guidelines, never turn on `-Wall` on your own.**
+
+In RTL development, lint rule sets are full of mutually contradictory and overly pedantic checks. The noise produced by `-Wall` (or similar "enable-all-warnings" flags) is only a secondary annoyance; the truly fatal problem is the mountain of junk code and anti-patterns written solely to appease those warnings.
+Many lint rules effectively get in the way of writing clean, readable code. Well-crafted RTL does not endlessly chase over-engineering by introducing an unbounded number of parameters and types; instead, it smartly relies on the language's own conversion rules and trusts the synthesizer's automatic pruning.
