@@ -252,7 +252,11 @@ endmodule
 传统 Verilog 缺乏类型抽象，大量使用裸 `wire [W-1:0]` 的代码可读性差且难以维护。
 
 - **`logic` 类型**：所有标准信号一律使用 `logic`。仅在遇到三态总线或多驱动信号时，才少量使用 `wire`。禁止使用 `reg`。
-- **过程块**：使用 `always_comb`、`always_ff` 和 `always_latch`。
+- **过程块**：SystemVerilog 新增了专用的过程块关键字，应按语义明确区分：
+  - `always_comb`：用于组合逻辑。
+  - `always_ff`：用于触发器（时序逻辑）。
+  - `always_latch`：用于锁存器。
+  - `always`：仅用于不可综合的调试代码，如断言检查、调试探针等。
 
 配合 `typedef` 关键字和类型参数（`type` parameter），坚持“先定义、再声明”，能有效提高代码可读性。
 
@@ -407,25 +411,6 @@ end
 - **例外**：`interface` 也有其适用边界：
   - _无法直接与非 interface 信号对接_：因此**非标准**总线的 `interface` 绝不应出现在交付模块的顶层（top）端口上，否则只会徒增集成负担。
   - _不利于硬核化（hard macro）_：`interface` 综合展开后信号名会发生变化。如果它出现在硬核（hard macro）IP 的顶层端口，会给后端物理实现带来麻烦。若确有此需求，必须额外提供一层 wrapper 模块，将顶层接口转为扁平（flattened）端口。
-
-- **禁止从接口实例提取参数用于可综合代码**：在 `interface` *内部*定义和使用 `parameter` 是完全合法的；但**严禁在外部可综合逻辑中从接口实例提取参数**。这种写法在部分综合工具中兼容性极差，且极易因与编译器的 elaboration 顺序冲突而引发严重 bug。
-
-  ```systemverilog
-  interface bus_if #(
-      parameter int DATA_W = 8
-  );
-      logic [DATA_W-1:0] data;
-      modport rx_mp (input data);
-  endinterface
-
-  module rx_unit (
-      bus_if.rx_mp rx_bus
-  );
-      logic [rx_bus.DATA_W-1:0] local_data;          // 禁止！
-      localparam int DATA_W = $bits(rx_bus.data);    // 禁止！
-      // DATA_W 依赖接口实例参数，在可综合代码中存在兼容性隐患，必须避免
-  endmodule
-  ```
 
 - **语法禁止在模块端口声明处指定接口参数**：`interface` 的 `parameter` 是在上层例化时被重载的，模块端口声明 `modport` 时无法指定。这是 SystemVerilog 本身的语法限制。对此，应在端口注释中与上层集成者明确约定，并配合断言在仿真初始化阶段进行检查。
 
@@ -684,7 +669,7 @@ endmodule
 
 ### 4.1 时序逻辑与组合逻辑
 
-- **内聚合并**：对于简单逻辑（少量 `if` 或 `case`），可直接在 `always_ff` 块内编写。
+- **内聚合并**：对于简单逻辑（少量 `if` 或 `case`），可直接在 `always` 块内编写。
 - **复杂决策剥离**：将条件分支较多的逻辑（大量 `if`、庞大的 `case` 或混合决策）提取到独立的 `always_comb` 或 `assign` 块中。
 - **复用组合逻辑**：将频繁使用的复杂组合逻辑提取为独立的 `function`，再在时序或组合逻辑中调用。
 
@@ -767,3 +752,90 @@ endmodule
 
 在 RTL 领域，Lint 规则中充斥着互相矛盾或过于严苛的检查。`-Wall` 或类似的全量告警开关造成的噪音还是次要的，真正致命的是为了回避这些警告而堆砌出的大量垃圾代码与反模式。
 许多 Lint 规则本质上是在阻碍你写出可读的好代码。优秀的 RTL 不会无休止地追求过度精细化、引入无穷无尽的参数和类型；而是会聪明地借助语法规则转换数据，并信任综合器的自动剪枝。
+
+## 8. 语法兼容性
+
+无论是商业还是开源编译器，对 SystemVerilog 语法的支持都已经相对完善；但考虑到部分硬件仿真器仍在使用较老的编译器，仍需特别禁止以下做法。
+
+### 8.1 禁止从接口实例提取参数用于可综合代码
+
+在 `interface` *内部*定义和使用 `parameter` 是完全合法的；但**严禁在外部可综合逻辑中从接口实例提取参数**。这种写法在部分综合工具中兼容性极差，且极易因与编译器的 elaboration 顺序冲突而引发严重 bug。
+
+```systemverilog
+interface bus_if #(
+    parameter int DATA_W = 8
+);
+    logic [DATA_W-1:0] data;
+    modport rx_mp (input data);
+endinterface
+
+module rx_unit (
+    bus_if.rx_mp rx_bus
+);
+    logic [rx_bus.DATA_W-1:0] local_data;       // 禁止！
+    localparam int DATA_W = $bits(rx_bus.data); // 禁止！
+    // DATA_W 依赖接口实例参数，在可综合代码中存在兼容性隐患，必须避免
+endmodule
+```
+
+### 8.2 不可综合的调试代码应使用宏定义包裹
+
+正常情况下综合器会自动忽略不可综合的调试代码，但仍有部分综合器会直接报错，因此必须确保这类代码受编译宏控制。
+如果项目中已经约定了 `SIMULATION`、`SYNTHESIS` 等全局宏，应遵守项目规范；若无项目约定或惯例，可采用 `` `ifdef SIMULATION `` 这类保守写法，确保调试代码仅在仿真阶段生效：
+
+```systemverilog
+`ifdef SIMULATION
+    // 1. 并发断言：使用 property 与 assert property 检查协议约束
+    property p_req_stable;
+        @(posedge clk) disable iff (!rst_n)
+        (req_valid && !req_ready) |=> req_valid;
+    endproperty
+    a_req_stable : assert property (p_req_stable)
+        else $error("req_valid dropped before req_ready!");
+
+    // 2. 参数检查块：在仿真初始化阶段校验配置合法性
+    initial begin
+        assert (DEPTH >= 2 && (DEPTH & (DEPTH - 1)) == 0)
+            else $fatal(1, "DEPTH (%0d) must be a power of 2 and >= 2!", DEPTH);
+    end
+
+    // 3. 调试探针：使用 always 块统计握手次数，仅用于仿真波形观测
+    int unsigned dbg_req_cnt;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n)
+            dbg_req_cnt <= 0;
+        else if (req_valid && req_ready)
+            dbg_req_cnt <= dbg_req_cnt + 1;
+    end
+`endif
+```
+
+### 8.3 禁止使用数组操作/归约方法（Array Manipulation Methods）
+
+IEEE 1800（§7.12）为数组提供了一系列内置操作与归约方法，例如：
+
+- 归约方法：`.sum()`、`.product()`、`.and()`、`.or()`、`.xor()`
+- 查找与排序方法：`.min()`、`.max()`、`.find()`、`.unique()`、`.sort()` 等
+
+这类方法在可综合 RTL 中**普遍不可综合**。尽管个别较新的综合器允许在 `parameter` / `localparam` 等编译期常量表达式中调用 `.sum()`、`.max()` 等方法，但大量综合工具和较老的编译器前端见到这些语法就会直接报错。
+
+因此，除非项目规范明确允许且已在全套工具链中验证通过，否则**不要在 RTL 中使用数组方法**；应直接编写一个简短的 `function automatic` 来替代，它在编译期常量计算与运行期组合逻辑中都能保证良好的兼容性：
+
+```systemverilog
+localparam int CH_WEIGHTS [4] = '{ 1, 2, 4, 8 };
+
+// 不推荐：不同综合器对 .sum() 的支持极不一致，容易直接报错
+// localparam int TOTAL_WEIGHT = CH_WEIGHTS.sum();
+
+// 推荐：编写简短的 function automatic，在常量计算与组合逻辑中均完全可综合
+function automatic int calc_weight_sum(input int weights [4]);
+    int total;
+    total = 0;
+    for (int i = 0; i < 4; i++) begin
+        total += weights[i];
+    end
+    return total;
+endfunction
+
+localparam int TOTAL_WEIGHT = calc_weight_sum(CH_WEIGHTS);
+```

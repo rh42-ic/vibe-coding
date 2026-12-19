@@ -259,7 +259,11 @@ endmodule
 Legacy Verilog code that lacks type abstraction and is littered with bare `wire [W-1:0]` declarations has poor readability and is difficult to maintain.
 
 - **`logic` type**: use `logic` for all standard signals. Use `wire` sparingly, only for tri-state or multi-driver signals. The use of `reg` is prohibited.
-- **Procedural blocks**: use `always_comb`, `always_ff`, and `always_latch`.
+- **Procedural blocks**: SystemVerilog introduces dedicated procedural block keywords that should be used strictly by intent:
+  - `always_comb`: for combinational logic.
+  - `always_ff`: for flip-flops (sequential logic).
+  - `always_latch`: for latches.
+  - `always`: reserved strictly for unsynthesizable debug code (such as assertion checks and debug probes).
 
 Combined with the `typedef` keyword and `type` parameters, defining types before declaring signals significantly improves code readability.
 
@@ -417,27 +421,6 @@ Packages are the "single source of truth" for shared types, constants, and logic
   - _As a port, cannot connect directly to non-interface signals_: this means **non-standard** bus `interface`s should never appear on the top-level ports of a deliverable module; otherwise they only add integration burden with no benefit.
   - _Not convenient for hardening into a hard macro_: after an `interface` is expanded, signal names change. If it appears at the top level of an IP intended to be hardened as a hard macro, it will cause trouble for the back-end flow.
     If this is truly needed, a wrapper module must be provided to convert its top-level interface into a flattened port style.
-
-- **No extracting parameters from interface instances for synthesizable code**: defining and using `parameter`s _inside_ an `interface` is completely legal.
-  However, **extracting parameters from an interface instance in external synthesizable logic** is strictly forbidden. This behavior has very poor compatibility across synthesis tools,
-  and frequently causes serious bugs by conflicting with the compiler's elaboration order.
-
-  ```systemverilog
-  interface bus_if #(
-      parameter int DATA_W = 8
-  );
-      logic [DATA_W-1:0] data;
-      modport rx_mp (input data);
-  endinterface
-
-  module rx_unit (
-      bus_if.rx_mp rx_bus
-  );
-      logic [rx_bus.DATA_W-1:0] local_data;          // Forbidden!
-      localparam int DATA_W = $bits(rx_bus.data);    // Forbidden!
-      // DATA_W depends on an interface instance parameter; this poses compatibility hazards in synthesizable code and must be avoided
-  endmodule
-  ```
 
 - **Syntax prohibits specifying interface parameters at module port declarations**: an `interface`'s `parameter`s are overridden when instantiated at the upper level and cannot be specified when declaring a `modport` port on a module.
   This is an inherent syntax limitation of SystemVerilog. Therefore, you should document the parameter constraints clearly in the port comments for upper-level integrators, and pair them with assertions to check validity at simulation initialization.
@@ -698,7 +681,7 @@ Avoid practices that Verilog-style code glorifies but that are not good ideas:
 
 ### 4.1 Sequential Logic and Combinational Logic
 
-- **Cohesive merging**: for simple logic (a few `if` or `case` statements), write the combinational logic directly inside the `always_ff` block.
+- **Cohesive merging**: for simple logic (a few `if` or `case` statements), write the combinational logic directly inside the `always` block.
 - **More decision logic**: extract logic with more conditions (many `if`s, large `case` statements, mixed decisions) into standalone `always_comb` or `assign` blocks.
 - **Reusable combinational logic**: extract frequently used complex logic into standalone `function`s, then call them from sequential or combinational logic.
 
@@ -781,3 +764,90 @@ For ASIC design, many of these best practices may differ significantly from earl
 
 In RTL development, lint rule sets are full of mutually contradictory and overly pedantic checks. The noise produced by `-Wall` (or similar "enable-all-warnings" flags) is only a secondary annoyance; the truly fatal problem is the mountain of junk code and anti-patterns written solely to appease those warnings.
 Many lint rules effectively get in the way of writing clean, readable code. Well-crafted RTL does not endlessly chase over-engineering by introducing an unbounded number of parameters and types; instead, it smartly relies on the language's own conversion rules and trusts the synthesizer's automatic pruning.
+
+## 8. Syntax Compatibility
+
+Support for SystemVerilog syntax is already quite mature across both commercial and open-source compilers. However, because some hardware emulators and legacy tool flows still rely on older compiler front-ends, the following practices must still be explicitly prohibited.
+
+### 8.1 No Extracting Parameters from Interface Instances for Synthesizable Code
+
+Defining and using `parameter`s *inside* an `interface` is completely legal. However, **extracting parameters from an interface instance in external synthesizable logic** is strictly forbidden. This pattern has poor compatibility across synthesis tools and frequently causes serious bugs by conflicting with the compiler's elaboration order.
+
+```systemverilog
+interface bus_if #(
+    parameter int DATA_W = 8
+);
+    logic [DATA_W-1:0] data;
+    modport rx_mp (input data);
+endinterface
+
+module rx_unit (
+    bus_if.rx_mp rx_bus
+);
+    logic [rx_bus.DATA_W-1:0] local_data;       // Forbidden!
+    localparam int DATA_W = $bits(rx_bus.data); // Forbidden!
+    // DATA_W depends on an interface instance parameter; this poses compatibility hazards in synthesizable code and must be avoided
+endmodule
+```
+
+### 8.2 Wrap Unsynthesizable Debug Code in Preprocessor Macros
+
+Synthesizers are normally expected to ignore unsynthesizable debug constructs, yet some synthesis tools will still abort with an error. Always guard such code with preprocessor macros.
+If the project already defines global macros such as `SIMULATION` or `SYNTHESIS`, follow the project convention. If there is no established project convention, take the conservative `` `ifdef SIMULATION `` approach so that debug code is only compiled during simulation:
+
+```systemverilog
+`ifdef SIMULATION
+    // 1. Concurrent assertion: check protocol invariants with property + assert property
+    property p_req_stable;
+        @(posedge clk) disable iff (!rst_n)
+        (req_valid && !req_ready) |=> req_valid;
+    endproperty
+    a_req_stable : assert property (p_req_stable)
+        else $error("req_valid dropped before req_ready!");
+
+    // 2. Parameter check block: validate configuration constraints at simulation startup
+    initial begin
+        assert (DEPTH >= 2 && (DEPTH & (DEPTH - 1)) == 0)
+            else $fatal(1, "DEPTH (%0d) must be a power of 2 and >= 2!", DEPTH);
+    end
+
+    // 3. Debug probe: count handshakes in an `always` block for waveform observation only
+    int unsigned dbg_req_cnt;
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n)
+            dbg_req_cnt <= 0;
+        else if (req_valid && req_ready)
+            dbg_req_cnt <= dbg_req_cnt + 1;
+    end
+`endif
+```
+
+### 8.3 Do Not Use Array Manipulation / Reduction Methods
+
+IEEE 1800 (§7.12) defines a set of built-in array manipulation and reduction methods, such as:
+
+- Reduction methods: `.sum()`, `.product()`, `.and()`, `.or()`, `.xor()`
+- Locator and ordering methods: `.min()`, `.max()`, `.find()`, `.unique()`, `.sort()`, etc.
+
+These methods are **generally unsynthesizable** in RTL. Although a few newer synthesizers permit calling `.sum()` or `.max()` inside compile-time constant expressions (`parameter` / `localparam`), many synthesis tools and older compiler front-ends reject them outright with an error.
+
+Therefore, unless explicitly permitted by project guidelines and verified across the entire tool flow, **do not use array methods in RTL**. Instead, write a small `function automatic` to solve the problem — it is portable and fully synthesizable in both constant expressions and combinational logic:
+
+```systemverilog
+localparam int CH_WEIGHTS [4] = '{ 1, 2, 4, 8 };
+
+// Discouraged: synthesizer support for .sum() varies wildly and often errors out
+// localparam int TOTAL_WEIGHT = CH_WEIGHTS.sum();
+
+// Recommended: write a concise `function automatic` — 100% portable for both constants and combinational logic
+function automatic int calc_weight_sum(input int weights [4]);
+    int total;
+    total = 0;
+    for (int i = 0; i < 4; i++) begin
+        total += weights[i];
+    end
+    return total;
+endfunction
+
+localparam int TOTAL_WEIGHT = calc_weight_sum(CH_WEIGHTS);
+```
